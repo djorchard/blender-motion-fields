@@ -1,0 +1,643 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Native Blender motion graphics. All distances are in world units."""
+bl_info = dict(name="Blender Motion Fields", author="Motion Fields contributors",
+               version=(1, 2, 0), blender=(5, 2, 0), category="Animation",
+               location="3D Viewport > Sidebar > Motion Fields")
+import bpy
+from bpy.props import EnumProperty, FloatProperty, IntProperty, PointerProperty
+from mathutils import Vector, Quaternion
+from math import sin, cos, tau, sqrt, ceil, exp
+from random import Random
+
+MODES = ("BURST", "GATHER", "ATTRACT", "REPEL", "VORTEX", "RING", "GRID",
+         "HELIX", "WAVE", "BOUNCE", "BEND", "TWIST", "TAPER")
+FORM = {"RING", "GRID", "HELIX"}
+DEFORM = {"BEND", "TWIST", "TAPER"}
+FIELD = {"ATTRACT", "REPEL", "VORTEX"}
+
+PHYSICS = ("COLLISION","SOFT_BODY","SHATTER")
+
+def split_mesh(mesh, count, seed, owned):
+    """Recursively clip the largest cell by a plane through its interior."""
+    import bmesh
+    rng=Random(seed)
+    first=bmesh.new()
+    first.from_mesh(mesh)
+    cells=[first]
+    try:
+        if not first.faces or not all(e.is_manifold for e in first.edges):
+            raise ValueError("Shatter needs a closed solid mesh")
+        bmesh.ops.recalc_face_normals(first,faces=list(first.faces))
+        if not all(e.is_convex or abs(e.calc_face_angle())<1e-5 for e in first.edges):
+            raise ValueError("Shatter needs a convex solid")
+        while len(cells)<count:
+            cell=max(cells,key=lambda b:b.calc_volume())
+            other=cell.copy()
+            cells.append(other)
+            center=sum((v.co for v in cell.verts),Vector())/len(cell.verts)
+            normal=Vector([rng.gauss(0,1) for _ in range(3)]).normalized()
+            for side,norm in ((cell,normal),(other,-normal)):
+                bmesh.ops.bisect_plane(side,geom=[*side.verts,*side.edges,*side.faces],
+                    plane_co=center,plane_no=norm,dist=1e-6,clear_outer=True)
+                edges=[e for e in side.edges if e.is_boundary]
+                caps=bmesh.ops.holes_fill(side,edges=edges,sides=0)["faces"]
+                if len(caps)!=1 or not all(e.is_manifold for e in side.edges):
+                    raise ValueError("Could not seal cut. Try another seed or a simpler convex solid")
+                caps[0].smooth=False
+                bmesh.ops.recalc_face_normals(side,faces=list(side.faces))
+        for cell in cells:
+            part=mesh.copy()
+            owned.append(part)
+            cell.to_mesh(part)
+            part.update()
+            yield part
+    finally:
+        for cell in cells:
+            cell.free()
+
+def physics_build(scene,sources,s):
+    from mathutils import Matrix
+    from array import array
+    ctx=bpy.context
+    win=ctx.window
+    if not win or win.scene!=scene or ctx.mode!='OBJECT':
+        raise ValueError("Use the active scene in Object Mode")
+    mode=s.effect
+    soft=mode=="SOFT_BODY"
+    obstacle=s.obstacle
+    sources=[o for o in sources if o!=obstacle]
+    if not sources or any(o.type!='MESH' or not o.data.polygons for o in sources):
+        raise ValueError("Select solid meshes to drop")
+    if obstacle and (obstacle.type!='MESH' or obstacle.name not in scene.objects):
+        raise ValueError("Pick a collider mesh in this scene")
+    frames=s.duration+1
+    vertices=sum(len(o.data.vertices) for o in sources)
+    if soft and (vertices>4000 or vertices*frames>500000):
+        raise ValueError("Use simpler soft meshes or fewer frames (4000 vertices, 500000 samples)")
+    if mode=="SHATTER" and (vertices>50000 or len(sources)*s.pieces>128):
+        raise ValueError("Use fewer than 50001 vertices and at most 128 pieces total")
+    if len(sources)*frames*(s.pieces if mode=="SHATTER" else 1)>60000:
+        raise ValueError("Reduce frames or object count")
+    ctx.view_layer.update()
+    dg=ctx.evaluated_depsgraph_get()
+    meshes=[]
+    objects=[]
+    out=bpy.data.collections.new("MF "+mode.title())
+    scene.collection.children.link(out)
+    scratch=None
+    def spawn(name,data):
+        o=bpy.data.objects.new(name,data)
+        objects.append(o)
+        scratch.collection.objects.link(o)
+        return o
+    def rigid(o,passive=False):
+        with ctx.temp_override(object=o,active_object=o,selected_objects=[o],selected_editable_objects=[o]):
+            bpy.ops.rigidbody.object_add(type='PASSIVE' if passive else 'ACTIVE')
+        rb=o.rigid_body
+        rb.collision_shape='MESH' if passive else 'CONVEX_HULL'
+        rb.use_margin=True
+        rb.collision_margin=.001
+        rb.restitution=s.restitution
+        rb.friction=s.friction
+        if not passive:
+            rb.mass=s.mass
+    try:
+        inputs=[]
+        for src in sources+([obstacle] if obstacle else []):
+            ev=src.evaluated_get(dg)
+            mesh=bpy.data.meshes.new_from_object(ev,depsgraph=dg)
+            meshes.append(mesh)
+            mesh.transform(ev.matrix_world)
+            if ev.matrix_world.to_3x3().determinant()<0:
+                mesh.flip_normals()
+            if not mesh.vertices or not mesh.polygons:
+                raise ValueError("Empty evaluated geometry")
+            inputs.append((src.name,mesh))
+        moving=inputs[:len(sources)]
+        size=sum(len(m.vertices) for _,m in moving)
+        if soft and (size>4000 or size*frames>500000) or mode=="SHATTER" and size>50000:
+            raise ValueError("Simplify evaluated geometry before baking")
+        scratch=bpy.data.scenes.new("MF Physics")
+        scratch.render.fps=scene.render.fps
+        scratch.render.fps_base=scene.render.fps_base
+        scratch.frame_end=frames
+        win.scene=scratch
+        floor=bpy.data.meshes.new("MF Ground")
+        meshes.append(floor)
+        floor.from_pydata([(-1000,-1000,s.floor_z),(1000,-1000,s.floor_z),
+                          (1000,1000,s.floor_z),(-1000,1000,s.floor_z)],[],[(0,1,2,3)])
+        for name,mesh in [("Ground",floor)]+inputs[len(sources):]:
+            static=spawn(name,mesh)
+            if soft:
+                static.modifiers.new("Contact","COLLISION")
+                static.collision.thickness_outer=.03
+                static.collision.damping=.5
+            else:
+                rigid(static,True)
+        pairs=[]
+        for j,(name,mesh) in enumerate(moving):
+            parts=split_mesh(mesh,s.pieces,s.seed+j,meshes) if mode=='SHATTER' else [mesh]
+            for part in parts:
+                center=sum((v.co for v in part.vertices),Vector())/len(part.vertices)
+                part.transform(Matrix.Translation(-center))
+                proxy=part
+                if mode=="SHATTER":
+                    proxy=part.copy()
+                    meshes.append(proxy)
+                    proxy.transform(Matrix.Scale(.992,4))
+                body=spawn("Sim",proxy)
+                body.location=center
+                body.location.z+=s.lift
+                if soft:
+                    part=part.copy()
+                    meshes.append(part)
+                dst=bpy.data.objects.new("MF "+name,part)
+                out.objects.link(dst)
+                dst.location=body.location
+                dst.rotation_mode='QUATERNION'
+                if soft:
+                    mod=body.modifiers.new("MF Soft","SOFT_BODY")
+                    mod.point_cache.frame_end=frames
+                    cfg=mod.settings
+                    cfg.use_goal=False
+                    cfg.use_edges=True
+                    cfg.use_stiff_quads=True
+                    cfg.pull=cfg.push=s.stiffness
+                    cfg.bend=s.bend
+                    cfg.damping=s.damping
+                    cfg.step_min=10
+                    cfg.use_edge_collision=True
+                    dst.shape_key_add(name="Basis",from_mix=False)
+                    part.shape_keys.use_relative=False
+                else:
+                    rigid(body)
+                pairs.append((body,dst))
+        if not soft:
+            world=scratch.rigidbody_world
+            world.point_cache.frame_end=frames
+            world.substeps_per_frame=12
+            world.solver_iterations=20
+        for f in range(1,frames+1):
+            scratch.frame_set(f)
+            dg=ctx.evaluated_depsgraph_get()
+            for body,dst in pairs:
+                ev=body.evaluated_get(dg)
+                frame=s.start+f-1
+                if soft:
+                    keys=dst.data.shape_keys
+                    if f>1:
+                        key=dst.shape_key_add(name=f"Frame {frame}",from_mix=False)
+                        key.interpolation='KEY_LINEAR'
+                        coords=array('f',[0.])* (3*len(ev.data.vertices))
+                        ev.data.vertices.foreach_get("co",coords)
+                        key.data.foreach_set("co",coords)
+                        keys.eval_time=key.frame
+                    keys.keyframe_insert("eval_time",frame=frame)
+                else:
+                    rot=ev.matrix_world.to_quaternion()
+                    rot.make_compatible(dst.rotation_quaternion)
+                    dst.rotation_quaternion=rot
+                    dst.location=ev.matrix_world.translation
+                    dst.keyframe_insert("rotation_quaternion",frame=frame)
+                    dst.keyframe_insert("location",frame=frame)
+    except Exception:
+        for o in list(out.objects):
+            bpy.data.objects.remove(o,do_unlink=True)
+        bpy.data.collections.remove(out)
+        raise
+    finally:
+        if scratch:
+            rb_collection=scratch.rigidbody_world.collection if scratch.rigidbody_world else None
+            win.scene=scene
+            for o in objects:
+                bpy.data.objects.remove(o,do_unlink=True)
+            bpy.data.scenes.remove(scratch)
+            if rb_collection and not rb_collection.users:
+                bpy.data.collections.remove(rb_collection)
+        for mesh in meshes:
+            if not mesh.users:
+                bpy.data.meshes.remove(mesh)
+    scene.frame_set(scene.frame_current,subframe=scene.frame_subframe)
+    return out
+
+FX=("SPARKS","SHOCKWAVE","NEON","WIGGLE","BLOOM")
+def fx_build(scene,sources,s):
+    import bmesh
+    m=s.effect
+    if m=="BLOOM":
+        if scene.compositing_node_group:
+            raise ValueError("Existing compositor preserved. Add Glare manually or use a fresh scene")
+        tree=bpy.data.node_groups.new("MF Bloom","CompositorNodeTree")
+        tree.interface.new_socket(name="Image",in_out='OUTPUT',socket_type='NodeSocketColor')
+        src=tree.nodes.new("CompositorNodeRLayers")
+        src.scene=scene
+        glare=tree.nodes.new("CompositorNodeGlare")
+        glare.inputs["Type"].default_value="Bloom"
+        glare.inputs["Strength"].default_value=s.strength
+        glare.inputs["Threshold"].default_value=s.threshold
+        glare.inputs["Size"].default_value=s.glow_size
+        out=tree.nodes.new("NodeGroupOutput")
+        src.location.x=-350
+        out.location.x=350
+        tree.links.new(src.outputs[0],glare.inputs[0])
+        tree.links.new(glare.outputs[0],out.inputs[0])
+        scene.compositing_node_group=tree
+        scene.render.use_compositing=True
+        return tree
+    if m=="NEON" and (not sources or any(o.type!='CURVE' for o in sources)):
+        raise ValueError("Select curve paths for Neon")
+    if m=="WIGGLE" and (not sources or any(o.parent or o.constraints or o.type not in {'MESH','FONT','CURVE'} for o in sources)):
+        raise ValueError("Select standalone mesh, curve or text objects")
+    n=s.count if m in {"SPARKS","SHOCKWAVE"} else len(sources)
+    if m=="WIGGLE" and n*(s.duration+1)>60000:
+        raise ValueError("Reduce objects or duration")
+    rng=Random(s.seed)
+    group=bpy.data.collections.new("MF "+m.title())
+    scene.collection.children.link(group)
+    def key(obj,prop,value,f):
+        setattr(obj,prop,value)
+        obj.keyframe_insert(prop,frame=f)
+    if m!="WIGGLE":
+        mat=bpy.data.materials.new("MF Light")
+        mat.use_nodes=True
+        tree=mat.node_tree
+        light=tree.nodes.new("ShaderNodeEmission")
+        light.inputs[0].default_value=(*s.tint,1)
+        light.inputs[1].default_value=s.energy
+        tree.links.new(light.outputs[0],tree.nodes.get("Material Output").inputs[0])
+        mat.diffuse_color=(*s.tint,1)
+    if m=='SPARKS':
+        mesh=bpy.data.meshes.new("MF Spark")
+        bm=bmesh.new()
+        bmesh.ops.create_icosphere(bm,subdivisions=1,radius=1)
+        bm.to_mesh(mesh)
+        bm.free()
+        mesh.materials.append(mat)
+    for i in range(n):
+        start=s.start+i*s.stagger
+        end=start+s.duration
+        if m in {"WIGGLE","NEON"}:
+            src=sources[i]
+            ob=src.copy()
+            ob.animation_data_clear()
+            group.objects.link(ob)
+            ob.select_set(False)
+            if m=="WIGGLE":
+                phases=[rng.random()*tau for _ in range(3)]
+                for j in range(s.duration+1):
+                    t=j/s.duration
+                    v=t*tau*s.frequency
+                    delta=Vector([sin(v+p)+.45*sin(1.73*v+2*p) for p in phases])
+                    key(ob,"location",src.location+delta*s.strength*sin(t*tau/2),start+j)
+                continue
+            data=ob.data=src.data.copy()
+            data.animation_data_clear()
+            data.materials.clear()
+            data.bevel_mode='ROUND'
+            data.bevel_factor_start=0
+            key(ob,"hide_render",True,start-1)
+            key(ob,"hide_render",False,start)
+            key(data,'bevel_factor_end',0,start)
+            key(data,'bevel_factor_end',1,end)
+        elif m=="SPARKS":
+            ob=bpy.data.objects.new("MF Spark",mesh)
+            group.objects.link(ob)
+            a=rng.random()*tau
+            z=rng.uniform(-.35,1)
+            h=sqrt(1-z*z)
+            delta=Vector((h*cos(a),h*sin(a),z))*s.radius*rng.uniform(.45,1)
+            for j in range(9):
+                t=j/8
+                pos=scene.cursor.location+delta*t*(2-t)+Vector((0,0,s.gravity*t*(1-t)))
+                key(ob,'location',pos,start+t*s.duration)
+            for t,scale in [(0,0),(.12,rng.uniform(.6,1.5)),(.66,.5),(1,0)]:
+                key(ob,'scale',(s.width*scale,)*3,start+t*s.duration)
+            continue
+        else:
+            data=bpy.data.curves.new("MF Ring","CURVE")
+            data.dimensions='3D'
+            spline=data.splines.new("POLY")
+            spline.points.add(95)
+            for j,pt in enumerate(spline.points):
+                a=tau*j/96
+                pt.co=(cos(a),sin(a),0,1)
+            spline.use_cyclic_u=True
+            ob=bpy.data.objects.new("MF Wave",data)
+            group.objects.link(ob)
+            ob.location=scene.cursor.location
+            key(ob,"scale",(0,)*3,start)
+            key(ob,"scale",(s.radius,)*3,end)
+            for t,v in [(0,1),(.45,.45),(1,0)]:
+                key(data,'bevel_depth',s.width*v/s.radius,start+t*s.duration)
+        data.materials.append(mat)
+        if m=="NEON":
+            data.bevel_depth=s.width
+            for spline in data.splines:
+                spline.material_index=0
+    scene.frame_set(scene.frame_current,subframe=scene.frame_subframe)
+    return group
+
+
+class BMF_Settings(bpy.types.PropertyGroup):
+    effect: EnumProperty(name="Effect", items=[(m,m.title(),m.title()) for m in MODES+PHYSICS+FX])
+    tint: bpy.props.FloatVectorProperty(name="Tint",subtype='COLOR',default=(1,.48,.06),min=0,max=1)
+    energy: FloatProperty(name="Emission",default=4,min=0,max=100)
+    glow_size: FloatProperty(name="Bloom size",default=.5,min=0,max=1)
+    threshold: FloatProperty(name="Threshold",default=1.3,min=0)
+    frequency: FloatProperty(name="Cycles",default=3,min=.1,max=50)
+    count: IntProperty(name="Count",default=12,min=1,max=512)
+    gravity: FloatProperty(name="Arc height factor",default=2,min=0,max=50)
+    width: FloatProperty(name="Thickness",default=.045,min=.001)
+    lift: FloatProperty(name="Drop height",default=3,min=0,max=100)
+    floor_z: FloatProperty(name="Floor Z",default=0)
+    obstacle: PointerProperty(name="Static collider",type=bpy.types.Object,poll=lambda self,o:o.type=='MESH')
+    mass: FloatProperty(name="Mass per body",default=1,min=.01,max=1000)
+    friction: FloatProperty(name="Friction",default=.5,min=0,max=1)
+    restitution: FloatProperty(name="Restitution",default=.45,min=0,max=1)
+    stiffness: FloatProperty(name="Spring stiffness",default=.42,min=.01,max=.999)
+    bend: FloatProperty(name="Bending",default=.25,min=0,max=10)
+    damping: FloatProperty(name="Damping",default=2,min=0,max=50)
+    pieces: IntProperty(name="Pieces per source",default=12,min=2,max=64)
+    start: IntProperty(name="First frame", default=1, min=0)
+    duration: IntProperty(name="Frames per object", default=48, min=4,max=1200)
+    stagger: IntProperty(name="Delay per object", default=0,min=0,max=100)
+    copies: IntProperty(name="Copies per source", default=1,min=1,max=512)
+    radius: FloatProperty(name="Radius",default=5,min=.001)
+    strength: FloatProperty(name="Strength",default=1,min=0,max=10)
+    turns: FloatProperty(name="Turns",default=1, min=-10,max=10)
+    arc: FloatProperty(name="Approach turns",default=0,min=-3,max=3)
+    seed: IntProperty(name="Seed",default=42)
+    squash: FloatProperty(name="Squash",default=.25,min=0,max=.8)
+    step: IntProperty(name="Key spacing",default=2,min=1,max=12)
+    trail: IntProperty(name="Trail frames",default=0,min=0,max=120)
+
+def position(m, t, p, offset, direction, i, n, s):
+    u=t*t*(3-2*t)
+    r=s.radius
+    d=offset.length
+    unit=offset.normalized() if d>1e-6 else direction.normalized()
+    w=max(0,1-d/r)**2
+    a=tau*i/n
+    h=i/max(1,n-1)
+    k=s.strength
+    if m=="BURST" or m=="GATHER":
+        v=t if m=="BURST" else 1-t
+        return p+r*k*(direction*(2*v-v*v)+Vector((0,0,1.6*v*(1-v))))
+    if m=="ATTRACT":
+        return p-offset*min(1,k*w)*u
+    if m=="REPEL":
+        return p+unit*r*k*w*u
+    if m=="VORTEX":
+        return p-offset+Quaternion((0,0,1),tau*s.turns*k*w*u)@offset
+    if m in FORM:
+        if m=="GRID":
+            cols=ceil(sqrt(n))
+            rows=ceil(n/cols)
+            dest=Vector((i%cols-(cols-1)/2,i//cols-(rows-1)/2,0))*2*r/max(1,cols-1)
+        else:
+            if m=="HELIX":
+                a=tau*h*s.turns
+            dest=Vector((cos(a),sin(a),2*h-1 if m=="HELIX" else 0))*r
+        if s.arc and offset.xy.length and dest.xy.length:
+            from math import atan2
+            angle=atan2(offset.y,offset.x)
+            delta=(atan2(dest.y,dest.x)-angle+tau/2)%tau-tau/2
+            angle+=(delta+tau*s.arc)*u
+            rad=offset.xy.length*(1-u)+dest.xy.length*u
+            return p-offset+Vector((rad*cos(angle),rad*sin(angle),offset.z*(1-u)+dest.z*u))
+        return p+(dest-offset)*u
+    if m=="WAVE":
+        return p+Vector((0,0,k*sin(tau*(t*s.turns-d/r))*sin(t*tau/2)))
+    if m=="BOUNCE":
+        return p+Vector((0,0,r*k*abs(sin(3*tau*t/2))*exp(-2.5*t)))
+    return p
+
+def build(scene, sources, s):
+    m=s.effect
+    sources=sorted(sources,key=lambda o:o.name)
+    if m in FX:
+        return fx_build(scene,sources,s)
+    if m in PHYSICS:
+        return physics_build(scene,sources,s)
+    if not sources or any(o.type not in {'MESH','CURVE','FONT'} for o in sources):
+        raise ValueError("Select static mesh, curve or text objects in Object Mode")
+    if any(o.data.shape_keys or o.constraints or o.parent or
+           any(mod.type=='ARMATURE' for mod in o.modifiers) for o in sources):
+        raise ValueError("Use standalone static geometry without rigs, parents, constraints or shape keys")
+    if m in DEFORM and any(o.type!='MESH' for o in sources):
+        raise ValueError("Deformers require subdivided meshes")
+    n=len(sources)*s.copies
+    step=min(s.step,max(1,s.duration//(12 if m=='BOUNCE' else 4)))
+    if m in {'VORTEX','WAVE'}:
+        step=min(step,max(1,int(s.duration/(12*max(1,abs(s.turns)*(s.strength if m=='VORTEX' else 1))))))
+    if n>1024 or n*(1+ceil(s.duration/step))>60000:
+        raise ValueError("Reduce copies or duration for this bake")
+    center=scene.cursor.location.copy()
+    rng=Random(s.seed)
+    group=bpy.data.collections.new("MF "+m.title())
+    scene.collection.children.link(group)
+    try:
+        for i in range(n):
+            src=sources[i%len(sources)]
+            ob=src.copy()
+            group.objects.link(ob)
+            ob.animation_data_clear()
+            ob.name="MF %03d %s"%(i+1,src.name)
+            ob.hide_render=False
+            ob.hide_viewport=False
+            ob.hide_set(False)
+            ob.select_set(False)
+            p=src.location.copy()
+            base=src.scale.copy()
+            z=rng.uniform(-1,1)
+            a=rng.random()*tau
+            q=sqrt(1-z*z)
+            direction=Vector((q*cos(a),q*sin(a),z))*rng.uniform(.55,1)
+            begin=s.start+i*s.stagger
+            if m in DEFORM:
+                mod=ob.modifiers.new("MF "+m.title(),'SIMPLE_DEFORM')
+                mod.deform_method=m
+                mod.deform_axis='Z'
+            points=[]
+            for f in [*range(0,s.duration,step),s.duration]:
+                t=f/s.duration
+                frame=begin+f
+                ob.location=position(m,t,p,p-center,direction,i,n,s)
+                if m in DEFORM:
+                    mod.factor=s.strength*sin(t*tau/2)*(1 if m=="TAPER" else tau*s.turns)
+                    mod.keyframe_insert("factor",frame=frame)
+                else:
+                    ob.keyframe_insert("location",frame=frame)
+                    points.append((frame,ob.location.copy()+ob.delta_location))
+                if m=="BOUNCE":
+                    compression=s.squash*(1-abs(sin(3*tau*t/2)))**4*exp(-2.5*t)*(1-t)
+                    v=1-compression
+                    ob.scale=(base.x/sqrt(v),base.y/sqrt(v),base.z*v)
+                    ob.keyframe_insert("scale",frame=frame)
+            if s.trail and m not in DEFORM:
+                trail_curve(group,points,s)
+        scene.frame_set(scene.frame_current,subframe=scene.frame_subframe)
+        return group
+    except Exception:
+        for obj in list(group.objects):
+            bpy.data.objects.remove(obj,do_unlink=True)
+        bpy.data.collections.remove(group)
+        raise
+
+def trail_curve(group,points,s):
+    data=bpy.data.curves.new("MF Trail",'CURVE')
+    data.dimensions='3D'
+    data.bevel_depth=.006*s.radius
+    data.bevel_resolution=2
+    data.bevel_factor_mapping_start='SPLINE'
+    data.bevel_factor_mapping_end='SPLINE'
+    spline=data.splines.new('POLY')
+    spline.points.add(len(points)-1)
+    distances=[0.]
+    for i,(frame,p) in enumerate(points):
+        spline.points[i].co=(*p,1.)
+        if i:
+            distances.append(distances[-1]+(p-points[i-1][1]).length)
+    group.objects.link(bpy.data.objects.new("MF Trail",data))
+    for (frame,p),dist in zip(points,distances):
+        data.bevel_factor_end=dist/max(1e-9,distances[-1])
+        data.keyframe_insert("bevel_factor_end",frame=frame)
+        data.bevel_factor_start=data.bevel_factor_end
+        data.keyframe_insert("bevel_factor_start",frame=frame+s.trail)
+
+class BMF_OT_build(bpy.types.Operator):
+    bl_idname="bmf.build"
+    bl_label="Bake Animated Copies"
+    bl_options={'REGISTER','UNDO'}
+    @classmethod
+    def poll(cls,c):
+        return c.mode=='OBJECT' and (bool(c.selected_objects) or c.scene.bmf.effect in {'SPARKS','SHOCKWAVE','BLOOM'})
+    def execute(self,c):
+        try:
+            s=c.scene.bmf
+            group=build(c.scene,c.selected_objects,s)
+        except ValueError as e:
+            self.report({'ERROR'},str(e))
+            return {'CANCELLED'}
+        if s.effect in FX:
+            self.report({'INFO'},group.name+" created")
+            return {'FINISHED'}
+        if s.effect in PHYSICS:
+            self.report({'INFO'},f"{group.name} ends at frame {s.start+s.duration}. Sources kept visible.")
+            return {'FINISHED'}
+        end=s.start+s.duration+(len(c.selected_objects)*s.copies-1)*s.stagger
+        self.report({'INFO'},f"{group.name} ends at frame {end+s.trail}. Sources kept visible.")
+        return {'FINISHED'}
+
+PRESETS={
+    "Gold sparks":dict(effect="SPARKS",count=55,radius=4.3,width=.041,duration=32,gravity=3),
+    "Mint ripples":dict(effect="SHOCKWAVE",count=2,stagger=3,radius=3.4,duration=15,tint=(.15,1,.77)),
+    "Neon ink":dict(effect="NEON",duration=36,width=.025,tint=(.08,.4,1),energy=6),
+    "Quick rattle":dict(effect="WIGGLE",frequency=3,strength=.08,duration=18),
+    "Soft bloom":dict(effect="BLOOM",strength=.45,threshold=1.7),
+    "Spiral reveal":dict(effect="HELIX",turns=2.35,arc=.82,radius=2.1,duration=56,trail=8,step=1),
+    "Elastic landing":dict(effect="BOUNCE",radius=2,squash=.4,step=1),
+    "Jelly drop":dict(effect="SOFT_BODY",duration=72),
+    "Break apart":dict(effect="SHATTER",pieces=12,duration=72),
+    "Scatter":dict(effect="BURST",copies=24,stagger=1,radius=3),
+    "Reassemble":dict(effect="GATHER",copies=24,stagger=1,radius=3),
+    "Orbit":dict(effect="VORTEX",radius=10,turns=2,step=1,trail=6),
+}
+
+class BMF_OT_preset(bpy.types.Operator):
+    bl_idname="bmf.preset"
+    bl_label="Load Motion Fields Preset"
+    bl_options={'UNDO'}
+    name_key: bpy.props.StringProperty()
+    def execute(self,c):
+        if self.name_key not in PRESETS:
+            return {'CANCELLED'}
+        settings=c.scene.bmf
+        for prop in BMF_Settings.__annotations__:
+            settings.property_unset(prop)
+        settings.start=max(0,c.scene.frame_current)
+        for prop,value in PRESETS[self.name_key].items():
+            setattr(settings,prop,value)
+        return {'FINISHED'}
+
+class BMF_MT_presets(bpy.types.Menu):
+    bl_label="Load Preset"
+    bl_idname="BMF_MT_presets"
+    def draw(self,c):
+        for key in PRESETS:
+            self.layout.operator("bmf.preset",text=key).name_key=key
+
+
+class BMF_PT_panel(bpy.types.Panel):
+    bl_label="Motion Fields"
+    bl_idname="BMF_PT_panel"
+    bl_space_type="VIEW_3D"
+    bl_region_type="UI"
+    bl_category="Motion Fields"
+    def draw(self,c):
+        l=self.layout
+        s=c.scene.bmf
+        m=s.effect
+        l.menu("BMF_MT_presets",icon="PRESET")
+        l.prop(s,"effect")
+        if m in FX:
+            controls={"BLOOM":("threshold","strength","glow_size"),"WIGGLE":("frequency","strength","seed"),
+                      "NEON":("tint","energy","width"),"SHOCKWAVE":("count","radius","width","energy","tint"),
+                      "SPARKS":("count","seed","radius","gravity","width","energy","tint")}
+            if m in {"SPARKS","SHOCKWAVE"}:
+                l.label(text="Origin at 3D cursor")
+            if m!="BLOOM":
+                for prop in ("start","duration","stagger"):
+                    l.prop(s,prop)
+            for prop in controls[m]:
+                l.prop(s,prop)
+            l.operator("bmf.build",text="Create "+m.title())
+            return
+        if m in PHYSICS:
+            for prop in ("start","duration","lift","floor_z","obstacle"):
+                l.prop(s,prop)
+            for prop in (("stiffness","bend","damping") if m=="SOFT_BODY" else ("mass","friction","restitution")):
+                l.prop(s,prop)
+            if m=="SHATTER":
+                l.prop(s,"pieces")
+                l.prop(s,"seed")
+                l.label(text="Closed convex solids only")
+            l.operator("bmf.build",text="Bake Physics",icon='ACTION')
+            l.label(text="Invisible floor. Hide sources after bake.")
+            return
+        if m in FIELD|FORM|{"WAVE"}:
+            l.label(text="Center at 3D cursor",icon='PIVOT_CURSOR')
+        for prop in ("start","duration","stagger","step"):
+            l.prop(s,prop)
+        if m not in DEFORM:
+            l.prop(s,"copies")
+            l.prop(s,"radius")
+            l.prop(s,"trail")
+        if m in FORM:
+            l.prop(s,"arc")
+        if m not in FORM:
+            l.prop(s,"strength")
+        if m in {"HELIX","VORTEX","WAVE","BEND","TWIST"}:
+            l.prop(s,"turns")
+        if m in {"BURST","GATHER","REPEL"}:
+            l.prop(s,"seed")
+        if m=="BOUNCE":
+            l.prop(s,"squash")
+        l.operator("bmf.build",icon='ACTION')
+        l.label(text="Sources stay visible. Hide as needed.")
+
+classes=(BMF_Settings,BMF_OT_build,BMF_OT_preset,BMF_MT_presets,BMF_PT_panel)
+def register():
+    for c in classes:
+        bpy.utils.register_class(c)
+    bpy.types.Scene.bmf=PointerProperty(type=BMF_Settings)
+def unregister():
+    del bpy.types.Scene.bmf
+    for c in reversed(classes):
+        bpy.utils.unregister_class(c)
+if __name__=="__main__":
+    register()
+
+
+
+

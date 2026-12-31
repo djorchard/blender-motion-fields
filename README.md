@@ -1,0 +1,72 @@
+# Blender Motion Fields
+
+Create motion graphics and bake physics in Blender 5.2. Choose from 21 effects and 12 presets in the 3D Viewport sidebar. The generated scenes play without the add-on.
+
+![Rigid cube, soft ball and fractured solid dropping onto a plane](physics.gif)
+
+## Install
+
+1. Download [blender_motion_fields.py](https://github.com/djorchard/blender-motion-fields/releases/latest/download/blender_motion_fields.py). Use the single Python file.
+2. In Blender 5.2, open Edit > Preferences > Add-ons. Use the top right menu > Install from Disk, choose the file and enable Blender Motion Fields.
+3. In Object Mode press N in the 3D Viewport and open Motion Fields.
+
+## First animation
+
+In a new scene move the 3D cursor above the cube. Pick Load Preset > Gold sparks and click Create Sparks. Play from the frame where you loaded the preset. Use Rendered shading for emission. Choose Soft bloom and click Create Bloom to add glow to the final render in a scene with an empty compositor.
+
+For the demo above, try Jelly drop on a subdivision 2 icosphere or Break apart on a cube. Click Bake Physics and hide the original object in the viewport and render. The simulation floor is invisible. Add a plane at Z 0 to catch shadows.
+
+Presets load controls, clear previous options and use the current frame as the start. They leave existing results alone. Each build creates a collection except Bloom, which creates a scene compositor. Undo a build before tuning it, or keep the collection for layering. Extend the timeline to include the start, duration, stagger per extra object and trail length.
+
+## Effect guide
+
+| Effect | Input and result |
+| --- | --- |
+| Sparks | Emit glowing particles at the 3D cursor. Use seed to repeat a spray. |
+| Shockwave | Expanding XY rings from the cursor. Set stagger above zero for distinct waves. |
+| Neon | Draw a luminous copy of a selected curve along its path. |
+| Wiggle | Add seeded oscillation to copies of standalone objects. |
+| Bloom | Add highlight glow to a fresh compositor. Existing graphs are preserved. |
+| Burst, Gather | Scatter copies outward or pull them back to their source positions. |
+| Attract, Repel, Vortex | Move sources inside the radius around the cursor. Falloff is quadratic. |
+| Ring, Grid, Helix | Arrange copies around the cursor. Approach turns bend the incoming paths. |
+| Wave, Bounce | Pulse vertically or squash and rebound. Use bottom origins for bouncing. |
+| Bend, Twist, Taper | Deform subdivided meshes along local Z. |
+| Collision | Bake rigid convex hulls with mass, restitution, friction and an optional static mesh. |
+| Soft Body | Bake spring deformation against the floor or a static mesh as absolute shape keys. |
+| Shatter | Cut closed convex solids into sealed pieces and simulate the pieces together. |
+
+### Practical limits
+
+Use local static meshes with applied transforms. Most motion tools share the source mesh. Make the mesh single-user before changing its geometry. Text and curves work for transform effects. Avoid animated modifiers, parents, rigs and constraints. Shape and position are sampled at build time.
+
+Physics runs in a temporary scene. Lift is added to the source height. Select interacting rigid bodies together. Separate bakes and separate soft bodies do not interact. Use at most 4000 soft vertices and 500000 vertex samples. Shatter pre-cuts 2 to 64 fragments per solid, up to 128 total. It does not detect stress or fracture thresholds. A small collision proxy inset limits premature separation. Inspect fast impacts for penetration. Native bakes can block the UI, so start with a short duration.
+
+### Scripting
+
+With the add-on enabled, run in Blender's Python console.
+
+~~~python
+import bpy, blender_motion_fields as mf
+scene = bpy.context.scene
+bpy.ops.bmf.preset(name_key="Mint ripples")
+scene.bmf.radius = 2.5
+collection = mf.build(scene, [], scene.bmf)
+~~~
+
+### Demos and tests
+
+From the repository root, run each command in a separate process. The demo output directories must be new. The physics test also generates the sample scene when given an output folder.
+
+~~~sh
+blender -b --factory-startup --python-exit-code 1 -P demo.py -- spiral-demo
+blender -b --factory-startup --python-exit-code 1 -P test_physics.py -- physics-demo
+blender -b --factory-startup --python-exit-code 1 -P test_fields.py
+blender -b --factory-startup --python-exit-code 1 -P test_fx.py
+~~~
+
+Tested in Blender 5.2 LTS background mode on Windows. Interactive sidebar layout and other platforms have not been tested. [Effect research and future directions](EFFECTS.md).
+
+## License
+
+Free and open source under [GPL-3.0-or-later](LICENSE). No subscription, external libraries or Adobe installation required. This is an independent Blender tool. It includes no third-party plugin code.
