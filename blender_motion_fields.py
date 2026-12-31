@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Native Blender motion graphics. All distances are in world units."""
 bl_info = dict(name="Blender Motion Fields", author="Motion Fields contributors",
-               version=(1, 6, 0), blender=(5, 2, 0), category="Animation",
+               version=(1, 7, 0), blender=(5, 2, 0), category="Animation",
                location="3D Viewport > Sidebar > Motion Fields")
 import bpy
 from bpy.props import EnumProperty, FloatProperty, IntProperty, PointerProperty
@@ -346,14 +346,97 @@ def sweep_material(original, s, start):
     return mat
 
 
+TRANSITIONS = ("LINEAR_WIPE", "RADIAL_WIPE", "IRIS_WIPE", "VENETIAN_BLINDS", "BLOCK_DISSOLVE")
+LABELS.update({key: key.replace("_", " ").title() for key in TRANSITIONS})
+
+
+def transition_material(original, s, start):
+    """Gate a copied surface with an animated threshold in local bounding-box space."""
+    mat = original.copy() if original else bpy.data.materials.new("Surface")
+    mat.name = "MF " + LABELS[s.effect] + " " + mat.name
+    tree = mat.node_tree
+    out = tree.get_output_node('ALL') or tree.nodes.new("ShaderNodeOutputMaterial")
+    surface = out.inputs["Surface"]
+    base = surface.links[0].from_socket if surface.is_linked else None
+
+    def node(kind, column, row=0):
+        n = tree.nodes.new("ShaderNode" + kind)
+        n.location = (out.location.x + 200*column, out.location.y - 490 - 260*row)
+        return n
+
+    def math_node(op, a, b, col, row=0):
+        n = node("Math", col, row)
+        n.operation = op
+        for socket, value in zip(n.inputs, (a, b)):
+            if isinstance(value, (int, float)):
+                socket.default_value = value
+            else:
+                tree.links.new(value, socket)
+        return n.outputs[0]
+
+    split = node("SeparateXYZ", -10)
+    tree.links.new(node("TexCoord", -11).outputs["Generated"], split.inputs[0])
+    x, y = (split.outputs[axis] for axis in s.plane)
+    if s.effect == "BLOCK_DISSOLVE":
+        xyz = node("CombineXYZ", -7)
+        for i, coord in enumerate((x, y)):
+            scaled = math_node("MULTIPLY", coord, s.count, -9, i)
+            tree.links.new(math_node("FLOOR", scaled, 0, -8, i), xyz.inputs[i])
+        xyz.inputs[2].default_value = s.seed
+        noise = node("TexWhiteNoise", -6)
+        tree.links.new(xyz.outputs[0], noise.inputs["Vector"])
+        field = noise.outputs["Value"]
+    else:
+        u = math_node("SUBTRACT", x, .5, -9)
+        v = math_node("SUBTRACT", y, .5, -9, 1)
+        if s.effect == "IRIS_WIPE":
+            a = math_node("MULTIPLY", u, u, -8)
+            b = math_node("MULTIPLY", v, v, -8, 1)
+            field = math_node("SQRT", math_node("ADD", a, b, -7), 0, -6)
+            field = math_node("MULTIPLY", field, sqrt(2), -5)
+        elif s.effect == "RADIAL_WIPE":
+            theta = math_node("ARCTAN2", u, v, -8)
+            phase = math_node("SUBTRACT", theta, s.angle, -7)
+            field = math_node("FRACT", math_node("DIVIDE", phase, tau, -6), 0, -5)
+        else:
+            a, b = cos(s.angle), sin(s.angle)
+            dx = math_node("MULTIPLY", u, a, -8)
+            dy = math_node("MULTIPLY", v, b, -8, 1)
+            dot = math_node("ADD", dx, dy, -7)
+            unit = math_node("DIVIDE", dot, abs(a)+abs(b), -6)
+            field = math_node("ADD", unit, .5, -5)
+            if s.effect == "VENETIAN_BLINDS":
+                field = math_node("FRACT", math_node("MULTIPLY", field, s.count, -4), 0, -3)
+
+    progress = node("Value", -3, 1)
+    progress.label = "Reveal"
+    for t in (0, 1):
+        progress.outputs[0].default_value = 1.001 if bool(t) != s.reverse else -.001
+        progress.outputs[0].keyframe_insert("default_value", frame=start+t*s.duration)
+    mask = math_node("LESS_THAN", field, progress.outputs[0], -2)
+    mix = node("MixShader", -1)
+    tree.links.new(mask, mix.inputs[0])
+    tree.links.new(node("BsdfTransparent", -2, 1).outputs[0], mix.inputs[1])
+    tree.links.new(base or node("BsdfPrincipled", -2, 2).outputs[0], mix.inputs[2])
+    tree.links.new(mix.outputs[0], surface)
+    return mat
+
+
 def finish_objects(scene, sources, s):
     accepted = {"TYPEWRITER": {'FONT'}, "SWEEP": {'FONT','CURVE','MESH'},
-                "DISTORT": {'MESH'}}[s.effect]
+                "DISTORT": {'MESH'}}.get(s.effect, {'MESH','CURVE','FONT'})
     if not sources or any(o.type not in accepted for o in sources):
         raise ValueError("Select " + " or ".join(sorted(accepted)) + " objects")
     if any(o.animation_data or o.data.animation_data for o in sources):
         raise ValueError("Use static sources without animation data")
-    if s.effect == "SWEEP" and any(
+    if s.effect in TRANSITIONS and any(
+        slot.material and any(n.type == 'OUTPUT_MATERIAL' and n.is_active_output and
+                              (n.target != 'ALL' or n.inputs["Volume"].is_linked)
+                              for n in slot.material.node_tree.nodes)
+        for o in sources for slot in o.material_slots
+    ):
+        raise ValueError("Use surface materials with a shared All output and no volume")
+    if (s.effect == "SWEEP" or s.effect in TRANSITIONS) and any(
         slot.material and slot.material.node_tree and slot.material.node_tree.animation_data
         for o in sources for slot in o.material_slots
     ):
@@ -388,13 +471,14 @@ def finish_objects(scene, sources, s):
                     for prop in ("hide_render", "hide_viewport"):
                         setattr(ob, prop, hidden)
                         ob.keyframe_insert(prop, frame=frame)
-        elif s.effect == "SWEEP":
+        elif s.effect == "SWEEP" or s.effect in TRANSITIONS:
+            apply = sweep_material if s.effect == "SWEEP" else transition_material
             ob = duplicate(src)
             if not ob.material_slots:
-                ob.data.materials.append(sweep_material(None, s, start))
+                ob.data.materials.append(apply(None, s, start))
             else:
                 for slot in ob.material_slots:
-                    slot.material = sweep_material(slot.material, s, start)
+                    slot.material = apply(slot.material, s, start)
         else:
             ob = duplicate(src)
             tex = bpy.data.textures.new("MF Turbulence", type='CLOUDS')
@@ -1024,7 +1108,9 @@ def elements(scene, s):
 
 
 class BMF_Settings(bpy.types.PropertyGroup):
-    effect: EnumProperty(name="Effect", items=[(m,LABELS.get(m,m.title()),m.title()) for m in MODES+PHYSICS+FX+FINISH+VOLUMES+ELEMENTS+NATURAL])
+    effect: EnumProperty(name="Effect", items=[(m,LABELS.get(m,m.title()),m.title()) for m in MODES+PHYSICS+FX+FINISH+VOLUMES+ELEMENTS+NATURAL+TRANSITIONS])
+    plane: EnumProperty(name="Local plane", items=[(p,p,"") for p in ("XY","XZ","YZ")])
+    reverse: bpy.props.BoolProperty(name="Reverse", default=False)
     forks: IntProperty(name="Branches",default=9,min=0,max=48)
     jagged: FloatProperty(name="Jaggedness",default=.22,min=.01,max=.5)
     fall: FloatProperty(name="Fall cycles",default=1.5,min=.1,max=8)
@@ -1122,6 +1208,8 @@ def build(scene, sources, s):
     if m in VOLUMES:
         return plume(scene,s)
     sources=sorted(sources,key=lambda o:o.name)
+    if m in TRANSITIONS:
+        return finish_objects(scene,sources,s)
     if m in FX+FINISH:
         return fx_build(scene,sources,s)
     if m in PHYSICS:
@@ -1226,7 +1314,7 @@ class BMF_OT_build(bpy.types.Operator):
         except ValueError as e:
             self.report({'ERROR'},str(e))
             return {'CANCELLED'}
-        if s.effect in FX+FINISH+VOLUMES+ELEMENTS+NATURAL:
+        if s.effect in FX+FINISH+VOLUMES+ELEMENTS+NATURAL+TRANSITIONS:
             self.report({'INFO'},group.name+" created")
             return {'FINISHED'}
         if s.effect in PHYSICS:
@@ -1237,6 +1325,11 @@ class BMF_OT_build(bpy.types.Operator):
         return {'FINISHED'}
 
 PRESETS={
+    "Diagonal reveal":dict(effect="LINEAR_WIPE",angle=.55,duration=32),
+    "Clock sweep":dict(effect="RADIAL_WIPE",duration=32),
+    "Open iris":dict(effect="IRIS_WIPE",duration=32),
+    "Slatted reveal":dict(effect="VENETIAN_BLINDS",angle=1.57079633,count=10,duration=32),
+    "Pixel scatter":dict(effect="BLOCK_DISSOLVE",count=22,duration=32,reverse=True),
     "Crown splash":dict(effect="SPLASH",radius=2.6,height=2.25,width=.064,count=60,
                         duration=40,tint=(.02,.52,1),energy=1.15),
     "Cascade":dict(effect="WATERFALL",radius=1.85,height=4.5,width=.065,count=220,
@@ -1349,6 +1442,18 @@ class BMF_PT_panel(bpy.types.Panel):
             else:
                 l.label(text="Smoke needs scene lighting")
             l.operator("bmf.build",text="Create "+m.title())
+            return
+        if m in TRANSITIONS:
+            for prop in ("start","duration","stagger","plane","reverse"):
+                l.prop(s,prop)
+            if m in {"LINEAR_WIPE","RADIAL_WIPE","VENETIAN_BLINDS"}:
+                l.prop(s,"angle")
+            if m in {"VENETIAN_BLINDS","BLOCK_DISSOLVE"}:
+                l.prop(s,"count")
+            if m == "BLOCK_DISSOLVE":
+                l.prop(s,"seed")
+            l.label(text="Hide originals. Use Rendered view.")
+            l.operator("bmf.build",text="Create "+LABELS[m])
             return
         if m in FX+FINISH:
             controls={"FLARE":("threshold","strength","angle","tint"),

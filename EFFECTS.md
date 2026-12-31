@@ -2,14 +2,14 @@
 
 The selection below groups useful animation jobs. It is a shortlist, not a market-share ranking. The Blender tools are independent implementations with narrower controls. No proprietary presets, code, art or file formats are included.
 
-| Job | After Effects reference | Blender Motion Fields 1.6 |
+| Job | After Effects reference | Blender Motion Fields 1.7 |
 | --- | --- | --- |
 | Burst of light particles | CC Particle World, Trapcode Particular | Sparks with a seeded spray and lifespan |
 | Concentric impact rings | Radio Waves | Shockwave and Mint ripples |
 | Luminous line reveal | Stroke, Saber | Neon on a Blender curve |
 | Highlight diffusion | Glow, Deep Glow | Bloom via compositor Glare |
 | Irregular movement | Wiggle expression | Wiggle with a smooth start and stop |
-| Quick starting points | Animation Composer, Motion | 33 editable presets |
+| Quick starting points | Animation Composer, Motion | 38 editable presets |
 | Fragmentation | Shatter | Seeded planar cuts with rigid proxies |
 | Curved motion trails | Echo, animated strokes | Beveled path trails for moving copies |
 | Repeating formations | CC RepeTile, Trapcode Form | Grid, Ring and Helix in 3D |
@@ -31,6 +31,10 @@ Forked bolt uses recursively subdivided curves. Fireball combines cooling materi
 ## Water and magic
 
 Crown splash combines ballistic droplets with expanding ripples. Cascade layers moving curve segments over a water curtain. Twister spins curved strands at different speeds. Starburst traces coloured trails from a single launch. Restore combines luminous rings, rising crosses and spirals.
+
+## Surface transitions
+
+The five new effects use Blender shader math to reveal copied surfaces. [Adobe's transition reference](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/transition-effects.html) covers the original controls. [Boris FX](https://borisfx.com/blog/8-simple-transitions-in-after-effects-boris-fx/) discusses linear and radial wipes and block dissolves. Tutorials demonstrate [the three wipes](https://www.youtube.com/watch?v=VoyS7UsjZTY) and [blinds and block dissolves](https://www.youtube.com/watch?v=n1QCXCCl9-U). These examples informed the shortlist. The Blender versions operate per object, with a fixed centre for iris and radial wipes.
 
 ## Candidates for later releases
 

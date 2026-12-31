@@ -2,9 +2,11 @@
 
 [Open the interactive gallery](https://djorchard.github.io/blender-motion-fields/) to preview each effect separately, search by preset and download individual GIFs or MP4s.
 
-[Watch all 38 effects in Blender Motion Fields 1.6](https://github.com/djorchard/blender-motion-fields/releases/download/v1.6.0/Motion-Fields-38.mp4) (76 seconds, labelled MP4)
+[Watch all 43 effects in Blender Motion Fields 1.7](https://github.com/djorchard/blender-motion-fields/releases/download/v1.7.0/Motion-Fields-43.mp4) (86 seconds, labelled MP4)
 
-Create motion graphics and bake physics in Blender 5.2. Choose from 38 effects and 33 presets in the 3D Viewport sidebar. The generated scenes play without the add-on.
+Create motion graphics and bake physics in Blender 5.2. Choose from 43 effects and 38 presets in the 3D Viewport sidebar. The generated scenes play without the add-on.
+
+![Five surface transitions on a ringed planet](transitions.gif)
 
 ![Water splash, waterfall, tornado, fireworks and magical healing](nature.gif)
 
@@ -21,6 +23,8 @@ Create motion graphics and bake physics in Blender 5.2. Choose from 38 effects a
 1. Download [blender_motion_fields.py](https://github.com/djorchard/blender-motion-fields/releases/latest/download/blender_motion_fields.py). Use the single Python file.
 2. In Blender 5.2, open Edit > Preferences > Add-ons. Use the top right menu > Install from Disk, choose the file and enable Blender Motion Fields.
 3. In Object Mode press N in the 3D Viewport and open Motion Fields.
+
+For Codex, extract the [optional skill ZIP](https://github.com/djorchard/blender-motion-fields/releases/download/v1.7.0/blender-motion-fields-skill.zip) into your skills directory. Keep the blender-motion-fields folder and its scripts together.
 
 ## First animation
 
@@ -64,6 +68,20 @@ Presets load controls, clear previous options and use the current frame as the s
 | Collision | Bake rigid convex hulls with mass, restitution, friction and an optional static mesh. |
 | Soft Body | Bake spring deformation against the floor or a static mesh as absolute shape keys. |
 | Shatter | Cut closed convex solids into sealed pieces and simulate the pieces together. |
+
+### Surface transitions
+
+Select static text, curves or meshes. Load a preset, choose the local plane and build. Hide the original objects in both the viewport and render so they do not cover the animated copies. Preview in Cycles Rendered view. Use XY for flat text and XZ for a standing object facing the Y axis. Reverse swaps entry and exit. Delay per object staggers the selection by name.
+
+| Effect | Preset | What to adjust |
+| --- | --- | --- |
+| Linear Wipe | Diagonal reveal | Angle sets the direction. |
+| Radial Wipe | Clock sweep | Angle sets the start of the clockwise sweep. |
+| Iris Wipe | Open iris | The opening follows the proportions of the local bounds. |
+| Venetian Blinds | Slatted reveal | Count sets the number of strips. Angle turns them. |
+| Block Dissolve | Pixel scatter | Count sets tiles per axis. Seed changes the order. This preset starts visible. |
+
+Each copy uses a Transparent BSDF and a keyed Reveal value in its material. Use static surface shaders with a shared All output. These masks follow each object's generated coordinates. For a single wipe across a whole shot, use a textured plane, or place a second image behind it for a transition between images.
 
 ### Weather, energy and magic
 
@@ -134,6 +152,7 @@ blender -b --factory-startup --python-exit-code 1 -P test_volumes.py -- volume-d
 blender -b --factory-startup volume-demo/Volumes.blend -a
 blender -b --factory-startup --python-exit-code 1 -P test_elements.py
 blender -b --factory-startup --python-exit-code 1 -P test_nature.py
+blender -b --factory-startup --python-exit-code 1 -P test_transitions.py
 ~~~
 
 Tested in Blender 5.2 LTS background mode on Windows. Interactive sidebar layout and other platforms have not been tested. [Effect research and future directions](EFFECTS.md).

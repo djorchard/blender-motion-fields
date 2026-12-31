@@ -3,7 +3,11 @@ const $ = id => document.getElementById(id);
 const gallery = $('gallery'), detail = $('detail'), category = $('category'), search = $('search');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 let playing = !reduced.matches, format = 'mp4', active = null, detailPlaying = true, detailFormat = format;
-const featured = ['fireworks','splash','healing','tornado','waterfall','portal','fire','vortex','explosion','lightning','helix','bloom'];
+const featured = [
+  'block-dissolve','fireworks','splash','radial-wipe','healing','venetian-blinds',
+  'tornado','iris-wipe','waterfall','portal','linear-wipe','fire','vortex',
+  'explosion','lightning','helix','bloom'
+];
 const ordered = [...featured.map(id=>effects.find(e=>e.id===id)), ...effects.filter(e=>!featured.includes(e.id))];
 const visible = new Set();
 const path = (id,ext) => 'media/'+id+'.'+ext;
@@ -101,7 +105,9 @@ function route(){
   $('name').textContent=e.name;
   document.title=e.name+' | Blender Motion Fields';
   $('group').textContent=e.group.toUpperCase()+' / BLENDER 5.2';
-  $('description').textContent=e.description;
+  $('description').textContent=e.description + (e.group==='Transitions'
+    ? ' Build on static text, curves or meshes. Hide the originals and use Rendered view.'
+    : '');
   $('recipe').textContent=e.preset?'Motion Fields › Load Preset › '+e.preset : 'Motion Fields › Effect › '+e.name;
   $('share').textContent='Copy link';
   showMedia();

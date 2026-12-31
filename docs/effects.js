@@ -264,5 +264,40 @@ const effects = [
     "group": "Magic",
     "description": "Lift glowing crosses through a green spiral.",
     "preset": "Restore"
+  },
+  {
+    "id": "linear-wipe",
+    "name": "Linear Wipe",
+    "group": "Transitions",
+    "description": "Reveal a surface along a diagonal. Change Angle to turn the leading edge.",
+    "preset": "Diagonal reveal"
+  },
+  {
+    "id": "radial-wipe",
+    "name": "Radial Wipe",
+    "group": "Transitions",
+    "description": "Sweep clockwise from the top. Change Angle to choose the starting point.",
+    "preset": "Clock sweep"
+  },
+  {
+    "id": "iris-wipe",
+    "name": "Iris Wipe",
+    "group": "Transitions",
+    "description": "Expand an opening from the centre. The shape follows the proportions of your object.",
+    "preset": "Open iris"
+  },
+  {
+    "id": "venetian-blinds",
+    "name": "Venetian Blinds",
+    "group": "Transitions",
+    "description": "Open parallel strips across a surface. Set Count for more strips or Angle to rotate them.",
+    "preset": "Slatted reveal"
+  },
+  {
+    "id": "block-dissolve",
+    "name": "Block Dissolve",
+    "group": "Transitions",
+    "description": "Break a surface into vanishing tiles. Change Seed to shuffle the order or turn off Reverse to assemble the object.",
+    "preset": "Pixel scatter"
   }
 ];
