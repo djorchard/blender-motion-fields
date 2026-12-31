@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Native Blender motion graphics. All distances are in world units."""
 bl_info = dict(name="Blender Motion Fields", author="Motion Fields contributors",
-               version=(1, 3, 0), blender=(5, 2, 0), category="Animation",
+               version=(1, 4, 0), blender=(5, 2, 0), category="Animation",
                location="3D Viewport > Sidebar > Motion Fields")
 import bpy
 from bpy.props import EnumProperty, FloatProperty, IntProperty, PointerProperty
@@ -518,8 +518,142 @@ def fx_build(scene,sources,s):
     return group
 
 
+VOLUMES = ("FIRE", "SMOKE")
+
+
+def plume(scene, s):
+    """Build a cache-free volume in local coordinates, anchored at the cursor."""
+    import bmesh
+    fire = s.effect == "FIRE"
+    name = "MF " + s.effect.title()
+    mat = bpy.data.materials.new(name)
+    tree = mat.node_tree
+    tree.nodes.clear()
+    nodes, links = tree.nodes, tree.links
+
+    def node(kind, x, y, label):
+        n = nodes.new("ShaderNode" + kind)
+        n.location = (x * 215, y * 190)
+        n.label = label
+        return n
+
+    def put(socket, value):
+        if isinstance(value, bpy.types.NodeSocket):
+            links.new(value, socket)
+        else:
+            socket.default_value = value
+
+    def op(kind, a, b, x, y, label):
+        n = node("Math", x, y, label)
+        n.operation = kind
+        put(n.inputs[0], a)
+        put(n.inputs[1], b)
+        return n.outputs[0]
+
+    def window(value, lo, hi, x, y, label):
+        n = node("MapRange", x, y, label)
+        n.interpolation_type = 'SMOOTHSTEP'
+        put(n.inputs[0], value)
+        n.inputs[1].default_value = lo
+        n.inputs[2].default_value = hi
+        return n.outputs[0]
+
+    coords = node("TexCoord", 0, 0, "Local coordinates").outputs["Generated"]
+    split = node("SeparateXYZ", 1, -2, "Height")
+    put(split.inputs[0], coords)
+    z = split.outputs[2]
+    radial = node("VectorMath", 2, -2, "Horizontal distance")
+    radial.operation = 'DISTANCE'
+    put(radial.inputs[0], coords)
+    axis = node("CombineXYZ", 1, -3.5, "Centre line")
+    axis.inputs[0].default_value = axis.inputs[1].default_value = .5
+    put(axis.inputs[2], z)
+    put(radial.inputs[1], axis.outputs[0])
+    distance = radial.outputs["Value"]
+
+    motion = node("VectorMath", 1, 2, "Rising flow")
+    motion.operation = 'ADD'
+    put(motion.inputs[0], coords)
+    shift = motion.inputs[1]
+    for t in (0, 1):
+        shift.default_value = (-s.drift*t, s.seed*.137, -s.rise*t)
+        shift.keyframe_insert("default_value", frame=s.start+t*s.duration)
+    for layer in tree.animation_data.action.layers:
+        for strip in layer.strips:
+            for bag in strip.channelbags:
+                for curve in bag.fcurves:
+                    for point in curve.keyframe_points:
+                        point.interpolation = 'LINEAR'
+    noise = node("TexNoise", 2, 3, "Rolling turbulence")
+    put(noise.inputs["Vector"], motion.outputs[0])
+    noise.inputs["Scale"].default_value = s.detail_scale
+    noise.inputs["Detail"].default_value = 3.5
+    noise.inputs["Distortion"].default_value = .38
+    variation = op('SUBTRACT', noise.outputs["Fac"], .5, 3, 3, "Centre noise")
+    eddies = op('MULTIPLY', variation, s.turbulence, 4, 3, "Eddy size")
+    taper = op('MULTIPLY', z, -.35 if fire else .25, 3, 0, "Taper or expand")
+    width = op('ADD', taper, .275 if fire else .085, 4, 0, "Column width")
+    if not fire:
+        dissipate = window(z, .46, 1, 3, -5, "High wisps")
+        loss = op('MULTIPLY', dissipate, .40, 4, -7, "Dissipation")
+        width = op('SUBTRACT', width, loss, 5, -8, "Soft crown")
+    edge = op('SUBTRACT', width, distance, 5, 0, "Profile")
+    body = op('ADD', edge, eddies, 6, 1, "Billows")
+    core = window(body, -.06, .26 if fire else .33, 7, 1, "Soft edge")
+    base = window(z, 0, .08, 4, -2, "Base fade")
+    tip = window(z, 1, .56 if fire else .51, 5, -4, "Top fade")
+    rim = window(distance, .49, .33, 5, -6, "Side fade")
+    envelope = op('MULTIPLY', base, tip, 6, -2, "Ends")
+    mask = op('MULTIPLY', envelope, rim, 7, -2, "Bounds")
+    density = op('MULTIPLY', core, mask, 8, 1, "Volume mask")
+    shader = node("VolumePrincipled", 11, 1, "Flame" if fire else "Smoke")
+    shader.inputs["Density Attribute"].default_value = ""
+    shader.inputs["Color"].default_value = (*s.tint, 1)
+    put(shader.inputs["Density"], op('MULTIPLY', density, s.density, 9, 1, "Density"))
+    if fire:
+        palette = node("ValToRGB", 9, -2, "Heat colours")
+        ramp = palette.color_ramp
+        ramp.elements[0].color = (.68, .004, .001, 1)
+        ramp.elements[1].color = (1, .87, .36, 1)
+        ramp.elements.new(.38).color = (*s.tint, 1)
+        put(palette.inputs[0], density)
+        put(shader.inputs["Emission Color"], palette.outputs[0])
+        put(shader.inputs["Emission Strength"],
+            op('MULTIPLY', density, s.energy, 9, -5, "Brightness"))
+    out = node("OutputMaterial", 13, 1, "Volume output")
+    put(out.inputs["Volume"], shader.outputs[0])
+
+    mesh = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1)
+    for v in bm.verts:
+        v.co.x *= s.plume_width
+        v.co.y *= s.plume_width
+        v.co.z = (v.co.z+.5)*s.height
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
+    mesh.materials.append(mat)
+    group = bpy.data.collections.new(name)
+    scene.collection.children.link(group)
+    ob = bpy.data.objects.new(name, mesh)
+    group.objects.link(ob)
+    ob.location = scene.cursor.location
+    ob.display_type = 'WIRE'
+    scene.frame_set(scene.frame_current, subframe=scene.frame_subframe)
+    return group
+
+
+
 class BMF_Settings(bpy.types.PropertyGroup):
-    effect: EnumProperty(name="Effect", items=[(m,LABELS.get(m,m.title()),m.title()) for m in MODES+PHYSICS+FX+FINISH])
+    effect: EnumProperty(name="Effect", items=[(m,LABELS.get(m,m.title()),m.title()) for m in MODES+PHYSICS+FX+FINISH+VOLUMES])
+    height: FloatProperty(name="Height", default=3.5, min=.05, max=100)
+    plume_width: FloatProperty(name="Diameter", default=2.8, min=.05, max=100)
+    rise: FloatProperty(name="Rise in heights", default=1.5, min=.01, max=50)
+    drift: FloatProperty(name="Drift in widths", default=.15, min=-10, max=10)
+    detail_scale: FloatProperty(name="Noise scale", default=4, min=.1, max=30)
+    turbulence: FloatProperty(name="Turbulence", default=.95, min=0, max=3)
+    density: FloatProperty(name="Density", default=2, min=0, max=50)
     look: EnumProperty(name="Look", items=[("TEAL","Teal and amber",""),("SUNSET","Sunset",""),("MOON","Moonlight","")])
     mix: FloatProperty(name="Mix",default=.75,min=0,max=1)
     saturation: FloatProperty(name="Saturation",default=1.08,min=0,max=2)
@@ -600,6 +734,8 @@ def position(m, t, p, offset, direction, i, n, s):
 
 def build(scene, sources, s):
     m=s.effect
+    if m in VOLUMES:
+        return plume(scene,s)
     sources=sorted(sources,key=lambda o:o.name)
     if m in FX+FINISH:
         return fx_build(scene,sources,s)
@@ -697,7 +833,7 @@ class BMF_OT_build(bpy.types.Operator):
     bl_options={'REGISTER','UNDO'}
     @classmethod
     def poll(cls,c):
-        return c.mode=='OBJECT' and (bool(c.selected_objects) or c.scene.bmf.effect in {'SPARKS','SHOCKWAVE','BLOOM','FLARE','GRADE'})
+        return c.mode=='OBJECT' and (bool(c.selected_objects) or c.scene.bmf.effect in {'SPARKS','SHOCKWAVE','BLOOM','FLARE','GRADE','FIRE','SMOKE'})
     def execute(self,c):
         try:
             s=c.scene.bmf
@@ -705,7 +841,7 @@ class BMF_OT_build(bpy.types.Operator):
         except ValueError as e:
             self.report({'ERROR'},str(e))
             return {'CANCELLED'}
-        if s.effect in FX+FINISH:
+        if s.effect in FX+FINISH+VOLUMES:
             self.report({'INFO'},group.name+" created")
             return {'FINISHED'}
         if s.effect in PHYSICS:
@@ -716,6 +852,14 @@ class BMF_OT_build(bpy.types.Operator):
         return {'FINISHED'}
 
 PRESETS={
+    "Campfire":dict(effect="FIRE",duration=72,energy=9,density=.35,tint=(1,.14,.006),rise=2.8),
+    "Torch":dict(effect="FIRE",duration=72,energy=17,density=.5,tint=(1,.33,.025),
+                 height=3,plume_width=1.55,rise=3.6,seed=76,drift=.04,turbulence=.75),
+    "Chimney smoke":dict(effect="SMOKE",duration=96,tint=(.47,.53,.65),density=2.7,
+                        height=4,plume_width=3.1,rise=1.3,drift=.26,turbulence=.78),
+    "Steam":dict(effect="SMOKE",duration=72,tint=(.92,.96,1),density=1.15,
+                 height=3,plume_width=2.4,rise=1.65,seed=8,detail_scale=5.5,turbulence=.92),
+
     "Blue anamorphic":dict(effect="FLARE",threshold=1.8,strength=.48,tint=(.24,.64,1)),
     "Pearl sweep":dict(effect="SWEEP",angle=.35,width=.12,duration=30,energy=3,tint=(1,.86,.65)),
     "Heat ripple":dict(effect="DISTORT",strength=.32,duration=40),
@@ -773,6 +917,17 @@ class BMF_PT_panel(bpy.types.Panel):
         m=s.effect
         l.menu("BMF_MT_presets",icon="PRESET")
         l.prop(s,"effect")
+        if m in VOLUMES:
+            l.label(text="3D cursor base. Use Rendered view.")
+            for prop in ("start","duration","height","plume_width","rise","drift",
+                         "detail_scale","turbulence","seed","tint","density"):
+                l.prop(s,prop)
+            if m=="FIRE":
+                l.prop(s,"energy")
+            else:
+                l.label(text="Smoke needs scene lighting")
+            l.operator("bmf.build",text="Create "+m.title())
+            return
         if m in FX+FINISH:
             controls={"FLARE":("threshold","strength","angle","tint"),
                       "GRADE":("look","mix","saturation"),"TYPEWRITER":(),

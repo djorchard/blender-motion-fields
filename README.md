@@ -2,7 +2,9 @@
 
 [Watch all 26 effects in Blender Motion Fields 1.3](https://github.com/djorchard/blender-motion-fields/releases/download/v1.3.0/Motion-Fields-26.mp4) (52 seconds, labelled MP4)
 
-Create motion graphics and bake physics in Blender 5.2. Choose from 26 effects and 19 presets in the 3D Viewport sidebar. The generated scenes play without the add-on.
+Create motion graphics and bake physics in Blender 5.2. Choose from 28 effects and 23 presets in the 3D Viewport sidebar. The generated scenes play without the add-on.
+
+![Campfire, Torch, Chimney smoke and Steam in Cycles](volumes.gif)
 
 ![Rigid cube, soft ball and fractured solid dropping onto a plane](physics.gif)
 
@@ -26,6 +28,8 @@ Presets load controls, clear previous options and use the current frame as the s
 
 | Effect | Input and result |
 | --- | --- |
+| Fire | Animate a glowing Campfire or a narrow Torch at the 3D cursor. |
+| Smoke | Make a rising plume with Chimney smoke or lighter Steam. |
 | Sparks | Emit glowing particles at the 3D cursor. Use seed to repeat a spray. |
 | Shockwave | Expanding XY rings from the cursor. Set stagger above zero for distinct waves. |
 | Neon | Draw a luminous copy of a selected curve along its path. |
@@ -44,6 +48,14 @@ Presets load controls, clear previous options and use the current frame as the s
 | Collision | Bake rigid convex hulls with mass, restitution, friction and an optional static mesh. |
 | Soft Body | Bake spring deformation against the floor or a static mesh as absolute shape keys. |
 | Shatter | Cut closed convex solids into sealed pieces and simulate the pieces together. |
+
+### Fire and smoke
+
+Place the 3D cursor at the base of the effect. In Object Mode, load Campfire, Torch, Chimney smoke or Steam and click Create Fire or Create Smoke. No selection is needed. Use Cycles and render a frame. Light smoke from the side or behind against a darker background. The wire box marks the volume in solid view.
+
+Adjust Height and Diameter to frame the plume. Rise and Drift move noise through the volume over the chosen duration. Negative drift reverses horizontal flow. The seed varies the starting pattern. Emission controls flame brightness. Density changes the thickness. Each build creates a separate mesh with an editable material. The plume stays present and holds its first and last poses outside the animation range.
+
+These procedural volumes require no simulation cache. They do not react to objects, wind fields or collisions. Volumes can cost more to render than surface effects. Preview with a small frame size first.
 
 ### Finish a shot
 
@@ -81,6 +93,8 @@ blender -b --factory-startup --python-exit-code 1 -P test_fields.py
 blender -b --factory-startup --python-exit-code 1 -P test_fx.py
 blender -b --factory-startup --python-exit-code 1 -P test_finish.py -- finish-demo
 blender -b --factory-startup finish-demo/Finish.blend -a
+blender -b --factory-startup --python-exit-code 1 -P test_volumes.py -- volume-demo
+blender -b --factory-startup volume-demo/Volumes.blend -a
 ~~~
 
 Tested in Blender 5.2 LTS background mode on Windows. Interactive sidebar layout and other platforms have not been tested. [Effect research and future directions](EFFECTS.md).
