@@ -1,5 +1,7 @@
 # Blender Motion Fields
 
+[Watch all 26 effects in Blender Motion Fields 1.3](https://github.com/djorchard/blender-motion-fields/releases/download/v1.3.0/Motion-Fields-26.mp4) (52 seconds, labelled MP4)
+
 Create motion graphics and bake physics in Blender 5.2. Choose from 26 effects and 19 presets in the 3D Viewport sidebar. The generated scenes play without the add-on.
 
 ![Rigid cube, soft ball and fractured solid dropping onto a plane](physics.gif)
