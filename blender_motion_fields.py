@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Native Blender motion graphics. All distances are in world units."""
 bl_info = dict(name="Blender Motion Fields", author="Motion Fields contributors",
-               version=(1, 5, 0), blender=(5, 2, 0), category="Animation",
+               version=(1, 6, 0), blender=(5, 2, 0), category="Animation",
                location="3D Viewport > Sidebar > Motion Fields")
 import bpy
 from bpy.props import EnumProperty, FloatProperty, IntProperty, PointerProperty
@@ -646,6 +646,8 @@ def plume(scene, s):
 
 
 ELEMENTS = ("LIGHTNING", "EXPLOSION", "RAIN", "SNOW", "PORTAL")
+NATURAL = ("SPLASH", "WATERFALL", "TORNADO", "FIREWORKS", "HEALING")
+LABELS.update(SPLASH="Water Splash", HEALING="Magical Healing")
 LABELS["PORTAL"] = "Magical Portal"
 
 
@@ -730,6 +732,149 @@ def elements(scene, s):
         return link(name, data)
 
     main = paint(label, hue, s.energy)
+    if m in NATURAL:
+        foam = paint("Highlight", tuple(.7+.3*v for v in hue), s.energy*1.2)
+
+        def segment(ob, start, length, tail=.24):
+            # Reveal the head first, then let the tail catch up along the same path.
+            data = ob.data
+            for prop, a, b in (("bevel_factor_end",0,1-tail),("bevel_factor_start",tail,1)):
+                key(data,prop,start+a*length,0)
+                key(data,prop,start+b*length,1)
+            linear(data)
+
+        def ring(radius, z, start, length, thickness):
+            line = strand("Ripple", [(radius*cos(tau*i/96),radius*sin(tau*i/96),0)
+                                     for i in range(97)], main, thickness)
+            line.location.z += z
+            for t, scale, depth in [(0,.12,0),(.18,.45,1),(.7,.92,.55),(1,1,0)]:
+                size(line,start+t*length,scale)
+                key(line.data,"bevel_depth",start+t*length,thickness*depth)
+
+        if m == "SPLASH":
+            for i in range(3):
+                ring(s.radius*(1.18-.09*i),0,.09*i,.78,s.width*.46)
+            for i in range(s.count):
+                a = tau*(i+rng.random())/s.count
+                axis = Vector((cos(a),sin(a),0))
+                height = s.height*rng.uniform(.36,1)
+                reach = s.radius*rng.uniform(.56,1.09)
+                start = rng.uniform(0,.09)
+                length = rng.uniform(.62,.87)
+                def arc(t):
+                    return axis*(reach*(.13+.87*t))+Vector((0,0,height*4*t*(1-t)))
+                if i%3 == 0:
+                    jet = strand("Crown", [arc(k/24) for k in range(25)], main,
+                                 s.width*1.32,True)
+                    segment(jet,start,length,.32)
+                bead = dot("Droplet",foam if i%4==0 else main,2)
+                r = s.width*rng.uniform(.58,1.42)
+                for k in range(13):
+                    t = k/12
+                    key(bead,"location",start+t*length,origin+arc(t))
+                    size(bead,start+t*length,r*min(1,6*t,7*(1-t)))
+        elif m == "WATERFALL":
+            # A continuous curtain under the faster, short-lived highlights.
+            curtain = paint("Deep water",tuple(c*.38 for c in hue),s.energy*.68)
+            for n in range(42):
+                x = s.radius*(n/20.5-1)
+                path = [(x+.045*sin(n+8*i/32),.56-.88*i/32,
+                         s.height*(1-(i/32)**2)) for i in range(33)]
+                strand("Water sheet",path,curtain,max(s.radius/40,s.width))
+            for j in range(s.count):
+                x = rng.uniform(-s.radius,s.radius)
+                y = rng.uniform(-.52,.52)
+                points = []
+                for i in range(33):
+                    f = i/32
+                    points.append((x+.065*sin(9*f+j), y-.9*f, s.height*(1-f*f)))
+                fall = strand("Cascade",points,foam if j%7==0 else main,
+                              s.width*rng.uniform(.45,1.3))
+                phase = rng.uniform(-.32,.96)
+                segment(fall,phase,.36,.35)
+                mist = dot("Foam",foam,2)
+                for k in range(9):
+                    t = k/8
+                    time = phase+.22+.14*t
+                    key(mist,"location",time,origin+Vector((x+.26*sin(j)*t,
+                        y-.9-.65*t, .45*4*t*(1-t))))
+                    size(mist,time,1.55*s.width*sin(t*tau*.5))
+        elif m == "TORNADO":
+            for j in range(s.count):
+                phase = rng.random()*tau
+                low = rng.uniform(0,.87)
+                reach = rng.uniform(.13,.32)
+                path = []
+                for i in range(45):
+                    f = i/44
+                    h = low+min(1-low,reach)*f
+                    a = phase+f*tau*.71
+                    r = s.radius*(.072+.88*h**1.9)
+                    path.append((r*cos(a)+.14*s.radius*sin(5*h),r*sin(a),s.height*h))
+                wisp = strand("Funnel",path,foam if j%8==0 else main,
+                              s.width*rng.uniform(.52,1.55),True)
+                velocity = s.turns*(1.35-low*.58)
+                for t in (0,1):
+                    key(wisp,"rotation_euler",t,(0,0,tau*t*velocity))
+                linear(wisp)
+        elif m == "FIREWORKS":
+            rose = paint("Rose",(1,.05,.23),s.energy)
+            sky = paint("Sky",(.035,.44,1),s.energy)
+            launch = strand("Launch",[(0,0,0),(0,0,s.height)],foam,s.width*1.4)
+            segment(launch,0,.25,.27)
+            for j in range(s.count):
+                z = rng.uniform(-1,1)
+                a = rng.random()*tau
+                ray = Vector((cos(a)*sqrt(1-z*z),sin(a)*sqrt(1-z*z),z))
+                ray *= s.radius*rng.uniform(.55,1)
+                pts = []
+                for i in range(31):
+                    f = i/30
+                    pts.append(ray*(1-(1-f)**2)+Vector((0,0,s.height-s.gravity*f*f)))
+                color = (main,main,rose,sky,foam)[j%5]
+                tail = strand("Star trail",pts,color,s.width*rng.uniform(.4,1),True)
+                # Use sample spacing so the trails slow towards their tips.
+                tail.data.bevel_factor_mapping_start = 'RESOLUTION'
+                tail.data.bevel_factor_mapping_end = 'RESOLUTION'
+                segment(tail,.24,rng.uniform(.55,.76),.31)
+        else:
+            for i in range(3):
+                ring(s.radius,.03*i,i*.13,.72,s.width)
+                path = []
+                for k in range(101):
+                    h = k/100
+                    a = tau*(i/3+s.turns*h)
+                    r = s.radius*(.95-.55*h)
+                    path.append((r*cos(a)+.14*s.radius*sin(5*h),r*sin(a),s.height*h))
+                segment(strand("Healing spiral",path,main,s.width*.6),0,1,.38)
+            for j in range(s.count):
+                a = rng.uniform(0,tau)
+                r = s.radius*rng.uniform(.32,.92)
+                start = rng.random()*.43
+                extent = rng.uniform(.35,.57)
+                if j%3:
+                    charm = dot("Healing light",foam,2)
+                else:
+                    charm = strand("Plus",[(-1,0,0),(1,0,0)],main,.29)
+                    cross = charm.data.splines.new('POLY')
+                    cross.points.add(1)
+                    cross.points[0].co=(0,0,-1,1)
+                    cross.points[1].co=(0,0,1,1)
+                for i in range(9):
+                    f = i/8
+                    theta = a+f*s.turns*.65
+                    key(charm,"location",start+extent*f,origin+Vector((
+                        r*cos(theta),r*sin(theta),s.height*f)))
+                    size(charm,start+extent*f,s.width*(1 if j%3 else 4.3)*sin(f*tau*.5))
+        if m in {"WATERFALL","TORNADO"}:
+            for ob in group.objects:
+                for prop in ("hide_render","hide_viewport"):
+                    for frame, hidden in [(-1,True),(0,False),(span,False),(span+1,True)]:
+                        key(ob,prop,frame/span,hidden)
+        scene.frame_set(scene.frame_current,subframe=scene.frame_subframe)
+        return group
+
+
     if m == "LIGHTNING":
         def bolt(a, b, steps, amount):
             pts = [a, b]
@@ -879,7 +1024,7 @@ def elements(scene, s):
 
 
 class BMF_Settings(bpy.types.PropertyGroup):
-    effect: EnumProperty(name="Effect", items=[(m,LABELS.get(m,m.title()),m.title()) for m in MODES+PHYSICS+FX+FINISH+VOLUMES+ELEMENTS])
+    effect: EnumProperty(name="Effect", items=[(m,LABELS.get(m,m.title()),m.title()) for m in MODES+PHYSICS+FX+FINISH+VOLUMES+ELEMENTS+NATURAL])
     forks: IntProperty(name="Branches",default=9,min=0,max=48)
     jagged: FloatProperty(name="Jaggedness",default=.22,min=.01,max=.5)
     fall: FloatProperty(name="Fall cycles",default=1.5,min=.1,max=8)
@@ -972,7 +1117,7 @@ def position(m, t, p, offset, direction, i, n, s):
 
 def build(scene, sources, s):
     m=s.effect
-    if m in ELEMENTS:
+    if m in ELEMENTS+NATURAL:
         return elements(scene,s)
     if m in VOLUMES:
         return plume(scene,s)
@@ -1073,7 +1218,7 @@ class BMF_OT_build(bpy.types.Operator):
     bl_options={'REGISTER','UNDO'}
     @classmethod
     def poll(cls,c):
-        return c.mode=='OBJECT' and (bool(c.selected_objects) or c.scene.bmf.effect in ELEMENTS or c.scene.bmf.effect in {'SPARKS','SHOCKWAVE','BLOOM','FLARE','GRADE','FIRE','SMOKE'})
+        return c.mode=='OBJECT' and (bool(c.selected_objects) or c.scene.bmf.effect in ELEMENTS+NATURAL or c.scene.bmf.effect in {'SPARKS','SHOCKWAVE','BLOOM','FLARE','GRADE','FIRE','SMOKE'})
     def execute(self,c):
         try:
             s=c.scene.bmf
@@ -1081,7 +1226,7 @@ class BMF_OT_build(bpy.types.Operator):
         except ValueError as e:
             self.report({'ERROR'},str(e))
             return {'CANCELLED'}
-        if s.effect in FX+FINISH+VOLUMES+ELEMENTS:
+        if s.effect in FX+FINISH+VOLUMES+ELEMENTS+NATURAL:
             self.report({'INFO'},group.name+" created")
             return {'FINISHED'}
         if s.effect in PHYSICS:
@@ -1092,6 +1237,17 @@ class BMF_OT_build(bpy.types.Operator):
         return {'FINISHED'}
 
 PRESETS={
+    "Crown splash":dict(effect="SPLASH",radius=2.6,height=2.25,width=.064,count=60,
+                        duration=40,tint=(.02,.52,1),energy=1.15),
+    "Cascade":dict(effect="WATERFALL",radius=1.85,height=4.5,width=.065,count=220,
+                   duration=48,tint=(.025,.44,.85),energy=.85),
+    "Twister":dict(effect="TORNADO",radius=2.5,height=5,width=.076,count=115,
+                   turns=1.55,duration=60,tint=(.29,.52,.78),energy=.45),
+    "Starburst":dict(effect="FIREWORKS",radius=2.6,height=3.5,width=.026,count=108,
+                    gravity=1.1,duration=48,tint=(1,.42,.025),energy=6),
+    "Restore":dict(effect="HEALING",radius=1.8,height=3.7,width=.045,count=39,
+                   turns=1.4,duration=60,tint=(.045,1,.41),energy=3.1),
+
     "Forked bolt":dict(effect="LIGHTNING",height=5,width=.031,duration=28,energy=8,tint=(.15,.45,1)),
     "Fireball":dict(effect="EXPLOSION",count=80,radius=3,width=.042,duration=48,
                     energy=3.8,gravity=1.6,tint=(1,.16,.007)),
@@ -1167,8 +1323,13 @@ class BMF_PT_panel(bpy.types.Panel):
         m=s.effect
         l.menu("BMF_MT_presets",icon="PRESET")
         l.prop(s,"effect")
-        if m in ELEMENTS:
-            controls = {"LIGHTNING": ("height","jagged","forks"),
+        if m in ELEMENTS+NATURAL:
+            controls = {"SPLASH": ("radius","height","count"),
+                        "WATERFALL": ("radius","height","count"),
+                        "TORNADO": ("radius","height","count","turns"),
+                        "FIREWORKS": ("radius","height","count","gravity"),
+                        "HEALING": ("radius","height","count","turns"),
+                        "LIGHTNING": ("height","jagged","forks"),
                         "EXPLOSION": ("radius","count","gravity"),
                         "RAIN": ("height","radius","count","fall","drift","streak"),
                         "SNOW": ("height","radius","count","fall","drift","sway"),

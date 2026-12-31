@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0e19">
+<meta name="description" content="Explore 38 free Blender Motion Fields effects. Watch or download each animated GIF or MP4 and find the preset to use in Blender 5.2.">
+<title>Effect library | Blender Motion Fields</title>
+<link rel="icon" href="mark.svg">
+<link rel="stylesheet" href="style.css">
+<script defer src="effects.js"></script>
+<script defer src="gallery.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+<a href="./" class="brand"><img src="mark.svg" alt="" width="34" height="34">Motion Fields</a>
+<nav><a href="https://github.com/djorchard/blender-motion-fields" class="source">GitHub ↗</a>
+<a class="primary" href="https://github.com/djorchard/blender-motion-fields/releases/download/v1.6.0/blender_motion_fields.py">Get the add-on ↓</a></nav>
+</div></header>
+<main class="wrap">
+<section class="intro">
+<div><div class="eyebrow"><i></i> BLENDER 5.2 &nbsp; / &nbsp; V1.6</div>
+<h1>Effect library<span>.</span></h1>
+<p>Explore 38 effects for Blender. Open any preview for its preset and downloads.</p></div>
+<a class="reel" href="https://github.com/djorchard/blender-motion-fields/releases/download/v1.6.0/Motion-Fields-38.mp4"><span>▶</span> Full demo <small>01:16</small></a>
+</section>
+<section aria-label="Gallery controls" class="controls">
+<label class="search"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15L22 22"/></svg><input type="search" id="search" aria-label="Search effects and presets" placeholder="Search effects or presets" autocomplete="off"></label>
+<select id="category" aria-label="Filter by category"><option value="">All categories</option></select>
+<div class="spacer"></div>
+<div class="switch" role="group" aria-label="Preview format"><button data-format="mp4" aria-pressed="true">MP4</button><button data-format="gif" aria-pressed="false">GIF</button></div>
+<button id="motion">Pause all</button>
+</section>
+<div class="meta"><strong id="total" aria-live="polite"></strong><button id="clear" hidden>Clear filters</button></div>
+<section id="gallery" aria-label="All effects"></section>
+<noscript>Enable JavaScript to view the gallery, or download the full demo above.</noscript>
+<footer>Motion Fields &nbsp; / &nbsp; Free and open source <a href="https://github.com/djorchard/blender-motion-fields#install">Installation guide ↗</a></footer>
+</main>
+<dialog aria-labelledby="name" id="detail">
+<div class="dialogtop"><div class="eyebrow" id="group"></div><button id="close" aria-label="Close">×</button></div>
+<div class="viewer" id="viewer"></div>
+<div class="content">
+<h2 id="name"></h2><p id="description"></p>
+<div class="recipe" id="recipe"></div>
+<div class="actions"><div class="switch" role="group" aria-label="Effect format"><button data-format="mp4">MP4</button><button data-format="gif">GIF</button></div><button id="toggle">Pause</button><a class="primary" download id="download"></a></div>
+<div class="steps"><button id="prev">← Previous</button><button id="share">Copy link</button><button id="next">Next →</button></div>
+</div>
+</dialog>
+</body></html>

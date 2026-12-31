@@ -1,8 +1,12 @@
 # Blender Motion Fields
 
-[Watch all 33 effects in Blender Motion Fields 1.5](https://github.com/djorchard/blender-motion-fields/releases/download/v1.5.0/Motion-Fields-33.mp4) (66 seconds, labelled MP4)
+[Open the interactive gallery](https://djorchard.github.io/blender-motion-fields/) to preview each effect separately, search by preset and download individual GIFs or MP4s.
 
-Create motion graphics and bake physics in Blender 5.2. Choose from 33 effects and 28 presets in the 3D Viewport sidebar. The generated scenes play without the add-on.
+[Watch all 38 effects in Blender Motion Fields 1.6](https://github.com/djorchard/blender-motion-fields/releases/download/v1.6.0/Motion-Fields-38.mp4) (76 seconds, labelled MP4)
+
+Create motion graphics and bake physics in Blender 5.2. Choose from 38 effects and 33 presets in the 3D Viewport sidebar. The generated scenes play without the add-on.
+
+![Water splash, waterfall, tornado, fireworks and magical healing](nature.gif)
 
 ![Lightning, explosion, rain, snow and a magical portal](elements.gif)
 
@@ -30,6 +34,11 @@ Presets load controls, clear previous options and use the current frame as the s
 
 | Effect | Input and result |
 | --- | --- |
+| Water Splash | Throw droplets above a crown of curved jets and expanding ripples. |
+| Waterfall | Layer falling highlights and animated foam over a continuous curtain. |
+| Tornado | Spin a funnel with more rotation near its base. |
+| Fireworks | Launch a rocket that opens into a sphere of falling trails. |
+| Magical Healing | Raise glowing crosses through three spirals of light. |
 | Lightning | Draw a forked bolt downward to the cursor. Edit individual branches as curves. |
 | Explosion | Expand a fireball, scatter embers and cool the cloud to ash. |
 | Rain | Animate slanted drops with adjustable drift and fall speed. |
@@ -62,6 +71,11 @@ Place the 3D cursor in Object Mode. Load a preset, adjust its controls and click
 
 | Preset | Setup |
 | --- | --- |
+| Crown splash | Set the cursor at the water surface. Count sets the number of droplets. |
+| Cascade | Set the cursor at the bottom of the waterfall. Height controls the drop. |
+| Twister | Place the cursor at ground level. Turns controls the spin and direction. |
+| Starburst | Place the cursor at the launch point. Height sets the burst centre and Gravity bends the trails. |
+| Restore | Place the cursor at the feet of the subject. Radius controls the healing aura. |
 | Forked bolt | Put the cursor at the strike point. Set Height, Branches and Jaggedness. |
 | Fireball | Centre the cursor on the blast. Leave room for the embers to fall. Count changes the number of embers. |
 | Downpour | The cursor is the bottom centre of a square field. Radius sets half the field width. Drift sets sideways travel per fall in scene units. |
@@ -69,6 +83,8 @@ Place the 3D cursor in Object Mode. Load a preset, adjust its controls and click
 | Arcane gate | Face the vertical XZ ring from the Y axis. Radius sets its size and Turns controls the spin. |
 
 The weather effects reuse meshes and animate each object separately. Start with a small count in dense scenes. Drops and flakes reset invisibly at the edges. The explosion, weather and portal are visual effects without collision response, accumulation or teleportation. Rebuild after changing the seed to try a different pattern.
+
+The water, wind and healing effects are visual animations. They do not simulate fluid interactions, apply forces or change player health. To view Restore, face the vertical crosses from the Y axis.
 
 ### Fire and smoke
 
@@ -117,6 +133,7 @@ blender -b --factory-startup finish-demo/Finish.blend -a
 blender -b --factory-startup --python-exit-code 1 -P test_volumes.py -- volume-demo
 blender -b --factory-startup volume-demo/Volumes.blend -a
 blender -b --factory-startup --python-exit-code 1 -P test_elements.py
+blender -b --factory-startup --python-exit-code 1 -P test_nature.py
 ~~~
 
 Tested in Blender 5.2 LTS background mode on Windows. Interactive sidebar layout and other platforms have not been tested. [Effect research and future directions](EFFECTS.md).

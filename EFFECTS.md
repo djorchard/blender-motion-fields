@@ -2,14 +2,14 @@
 
 The selection below groups useful animation jobs. It is a shortlist, not a market-share ranking. The Blender tools are independent implementations with narrower controls. No proprietary presets, code, art or file formats are included.
 
-| Job | After Effects reference | Blender Motion Fields 1.5 |
+| Job | After Effects reference | Blender Motion Fields 1.6 |
 | --- | --- | --- |
 | Burst of light particles | CC Particle World, Trapcode Particular | Sparks with a seeded spray and lifespan |
 | Concentric impact rings | Radio Waves | Shockwave and Mint ripples |
 | Luminous line reveal | Stroke, Saber | Neon on a Blender curve |
 | Highlight diffusion | Glow, Deep Glow | Bloom via compositor Glare |
 | Irregular movement | Wiggle expression | Wiggle with a smooth start and stop |
-| Quick starting points | Animation Composer, Motion | 28 editable presets |
+| Quick starting points | Animation Composer, Motion | 33 editable presets |
 | Fragmentation | Shatter | Seeded planar cuts with rigid proxies |
 | Curved motion trails | Echo, animated strokes | Beveled path trails for moving copies |
 | Repeating formations | CC RepeTile, Trapcode Form | Grid, Ring and Helix in 3D |
@@ -27,6 +27,10 @@ Fire and Smoke use native animated volume shaders, with four starting points for
 ## Weather and energy
 
 Forked bolt uses recursively subdivided curves. Fireball combines cooling materials, textured clouds and arcing embers. Downpour and Snowfall use staggered paths through a bounded field. Arcane gate combines counter-rotating curves with small lights on spiral paths.
+
+## Water and magic
+
+Crown splash combines ballistic droplets with expanding ripples. Cascade layers moving curve segments over a water curtain. Twister spins curved strands at different speeds. Starburst traces coloured trails from a single launch. Restore combines luminous rings, rising crosses and spirals.
 
 ## Candidates for later releases
 
