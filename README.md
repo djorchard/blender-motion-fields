@@ -1,8 +1,10 @@
 # Blender Motion Fields
 
-[Watch all 26 effects in Blender Motion Fields 1.3](https://github.com/djorchard/blender-motion-fields/releases/download/v1.3.0/Motion-Fields-26.mp4) (52 seconds, labelled MP4)
+[Watch all 33 effects in Blender Motion Fields 1.5](https://github.com/djorchard/blender-motion-fields/releases/download/v1.5.0/Motion-Fields-33.mp4) (66 seconds, labelled MP4)
 
-Create motion graphics and bake physics in Blender 5.2. Choose from 28 effects and 23 presets in the 3D Viewport sidebar. The generated scenes play without the add-on.
+Create motion graphics and bake physics in Blender 5.2. Choose from 33 effects and 28 presets in the 3D Viewport sidebar. The generated scenes play without the add-on.
+
+![Lightning, explosion, rain, snow and a magical portal](elements.gif)
 
 ![Campfire, Torch, Chimney smoke and Steam in Cycles](volumes.gif)
 
@@ -28,6 +30,11 @@ Presets load controls, clear previous options and use the current frame as the s
 
 | Effect | Input and result |
 | --- | --- |
+| Lightning | Draw a forked bolt downward to the cursor. Edit individual branches as curves. |
+| Explosion | Expand a fireball, scatter embers and cool the cloud to ash. |
+| Rain | Animate slanted drops with adjustable drift and fall speed. |
+| Snow | Let flakes drift sideways as they fall. |
+| Magical Portal | Open and close a gate of rotating filaments and spiralling motes. |
 | Fire | Animate a glowing Campfire or a narrow Torch at the 3D cursor. |
 | Smoke | Make a rising plume with Chimney smoke or lighter Steam. |
 | Sparks | Emit glowing particles at the 3D cursor. Use seed to repeat a spray. |
@@ -48,6 +55,20 @@ Presets load controls, clear previous options and use the current frame as the s
 | Collision | Bake rigid convex hulls with mass, restitution, friction and an optional static mesh. |
 | Soft Body | Bake spring deformation against the floor or a static mesh as absolute shape keys. |
 | Shatter | Cut closed convex solids into sealed pieces and simulate the pieces together. |
+
+### Weather, energy and magic
+
+Place the 3D cursor in Object Mode. Load a preset, adjust its controls and click Create. No selection is needed. Try Soft bloom after building a luminous effect in a fresh scene. Render in Cycles to see animated emission.
+
+| Preset | Setup |
+| --- | --- |
+| Forked bolt | Put the cursor at the strike point. Set Height, Branches and Jaggedness. |
+| Fireball | Centre the cursor on the blast. Leave room for the embers to fall. Count changes the number of embers. |
+| Downpour | The cursor is the bottom centre of a square field. Radius sets half the field width. Drift sets sideways travel per fall in scene units. |
+| Snowfall | Sway adds a gentle oscillation. Fall cycles sets the approximate number of descents over the duration. |
+| Arcane gate | Face the vertical XZ ring from the Y axis. Radius sets its size and Turns controls the spin. |
+
+The weather effects reuse meshes and animate each object separately. Start with a small count in dense scenes. Drops and flakes reset invisibly at the edges. The explosion, weather and portal are visual effects without collision response, accumulation or teleportation. Rebuild after changing the seed to try a different pattern.
 
 ### Fire and smoke
 
@@ -95,6 +116,7 @@ blender -b --factory-startup --python-exit-code 1 -P test_finish.py -- finish-de
 blender -b --factory-startup finish-demo/Finish.blend -a
 blender -b --factory-startup --python-exit-code 1 -P test_volumes.py -- volume-demo
 blender -b --factory-startup volume-demo/Volumes.blend -a
+blender -b --factory-startup --python-exit-code 1 -P test_elements.py
 ~~~
 
 Tested in Blender 5.2 LTS background mode on Windows. Interactive sidebar layout and other platforms have not been tested. [Effect research and future directions](EFFECTS.md).

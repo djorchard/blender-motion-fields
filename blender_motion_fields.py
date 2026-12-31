@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Native Blender motion graphics. All distances are in world units."""
 bl_info = dict(name="Blender Motion Fields", author="Motion Fields contributors",
-               version=(1, 4, 0), blender=(5, 2, 0), category="Animation",
+               version=(1, 5, 0), blender=(5, 2, 0), category="Animation",
                location="3D Viewport > Sidebar > Motion Fields")
 import bpy
 from bpy.props import EnumProperty, FloatProperty, IntProperty, PointerProperty
 from mathutils import Vector, Quaternion
-from math import sin, cos, tau, sqrt, ceil, exp
+from math import atan2, sin, cos, tau, sqrt, ceil, exp
 from random import Random
 
 MODES = ("BURST", "GATHER", "ATTRACT", "REPEL", "VORTEX", "RING", "GRID",
@@ -645,8 +645,246 @@ def plume(scene, s):
 
 
 
+ELEMENTS = ("LIGHTNING", "EXPLOSION", "RAIN", "SNOW", "PORTAL")
+LABELS["PORTAL"] = "Magical Portal"
+
+
+def elements(scene, s):
+    """Local 3D paths and shared meshes with native animation curves."""
+    import bmesh
+    rng = Random(s.seed)
+    m = s.effect
+    label = "MF " + LABELS.get(m, m.title())
+    group = bpy.data.collections.new(label)
+    scene.collection.children.link(group)
+    origin = scene.cursor.location.copy()
+    span = s.duration
+    hue = tuple(s.tint)
+    meshes = {}
+
+    def key(ob, prop, t, value):
+        setattr(ob, prop, value)
+        ob.keyframe_insert(prop, frame=s.start + span*t)
+
+    def size(ob, t, value):
+        key(ob, "scale", t, (value,)*3)
+
+    def linear(ob, resets=()):
+        for layer in ob.animation_data.action.layers:
+            for strip in layer.strips:
+                for bag in strip.channelbags:
+                    for curve in bag.fcurves:
+                        for pt in curve.keyframe_points:
+                            pt.interpolation = 'LINEAR'
+                            # Hold the lower edge until the invisible reset.
+                            if curve.data_path == "location" and any(
+                                    abs(pt.co.x-frame) < .001 for frame in resets):
+                                pt.interpolation = 'CONSTANT'
+
+    def paint(name, color, power):
+        mat = bpy.data.materials.new(name)
+        mat.diffuse_color = (*color, 1)
+        shader = mat.node_tree.nodes.get("Principled BSDF")
+        shader.inputs["Base Color"].default_value = (*color, 1)
+        shader.inputs["Emission Color"].default_value = (*color, 1)
+        shader.inputs["Emission Strength"].default_value = power
+        return mat
+
+    def link(name, data):
+        ob = bpy.data.objects.new(name, data)
+        group.objects.link(ob)
+        ob.location = origin
+        return ob
+
+    def dot(name, mat, detail=1):
+        cache_key = (mat, detail)
+        if cache_key not in meshes:
+            data = bpy.data.meshes.new(name)
+            bm = bmesh.new()
+            bmesh.ops.create_icosphere(bm, subdivisions=detail, radius=1)
+            if name == "Fireball":
+                for vertex in bm.verts:
+                    x, y, z = vertex.co
+                    vertex.co *= 1 + .14*sin(6*x+3*y)*cos(8*z-4*y) + .05*cos(14*y-12*x)
+                bm.normal_update()
+            bm.to_mesh(data)
+            bm.free()
+            for face in data.polygons:
+                face.use_smooth = True
+            data.materials.append(mat)
+            meshes[cache_key] = data
+        return link(name, meshes[cache_key])
+
+    def strand(name, points, mat, thickness, taper=False):
+        data = bpy.data.curves.new(name, 'CURVE')
+        data.dimensions = '3D'
+        data.bevel_depth = thickness
+        data.bevel_resolution = 2
+        data.materials.append(mat)
+        spline = data.splines.new('POLY')
+        spline.points.add(len(points)-1)
+        for i, (pt, pos) in enumerate(zip(spline.points, points)):
+            pt.co = (*pos, 1)
+            if taper:
+                pt.radius = max(.02, 1-i/(len(points)-1))
+        return link(name, data)
+
+    main = paint(label, hue, s.energy)
+    if m == "LIGHTNING":
+        def bolt(a, b, steps, amount):
+            pts = [a, b]
+            for _ in range(steps):
+                new = [pts[0]]
+                for u, v in zip(pts, pts[1:]):
+                    offset = Vector((rng.uniform(-1,1), rng.uniform(-.35,.35), 0))
+                    new.extend([(u+v)*.5 + offset*amount, v])
+                pts, amount = new, amount*.57
+            return pts
+
+        spine = bolt(Vector((0,0,s.height)), Vector(), 6, s.height*s.jagged)
+        for j in range(s.forks+1):
+            if j:
+                idx = rng.randint(6, 48)
+                root = spine[idx]
+                length = min(root.z, s.height*rng.uniform(.12,.38))
+                end = root + Vector(((-1)**j*length*rng.uniform(.58,1.3),0,-length))
+                path = bolt(root, end, 4, length*s.jagged)
+                delay = idx/64*.28
+            else:
+                path, delay = spine, 0
+            width = s.width*(.52 if j else 1)
+            curve = strand("Branch" if j else "Bolt", path, main, width, bool(j)).data
+            for t, v in [(delay,0), (delay+(.15 if j else .28),1)]:
+                key(curve,"bevel_factor_end",t,v)
+            for t, v in [(0,0),(.13,1),(.45,.58),(.61,1),(.84,.45),(1,0)]:
+                key(curve,"bevel_depth",t,width*v)
+    elif m in {"RAIN", "SNOW"}:
+        rain = m == "RAIN"
+        for i in range(s.count):
+            ob = dot("Drop" if rain else "Flake", main)
+            x, y = (rng.uniform(-s.radius,s.radius) for _ in range(2))
+            phase = rng.random()
+            speed = s.fall*rng.uniform(.82,1.18)
+            radius = s.width*rng.uniform(.48,1.15)
+            shape = Vector((radius,radius,s.streak if rain else radius))
+            if rain:
+                ob.rotation_euler.y = -atan2(s.drift,s.height)
+            resets = []
+            for k in range(int(phase+speed)+1):
+                # Each cycle fades at the upper and lower bounds before wrapping.
+                lo = max(0., phase-k)
+                hi = min(1., phase+speed-k)
+                if hi <= lo:
+                    continue
+                samples = 1 if rain else 10
+                for step in range(samples+1):
+                    f = lo+(hi-lo)*step/samples
+                    t = (f+k-phase)/speed
+                    if step==samples and hi==1:
+                        t -= min(.04/span,(hi-lo)/speed*.05)
+                        resets.append(s.start+t*span)
+                    wobble = 0 if rain else s.sway*sin(tau*(f*1.4+phase))
+                    key(ob,"location",t,origin+Vector((x+s.drift*(f-.5)+wobble,
+                                                       y,s.height*(1-f))))
+                for f in sorted({lo,hi,*[f for f in (.09,.91) if lo<f<hi]}):
+                    t = (f+k-phase)/speed
+                    if f==1:
+                        t -= min(.04/span,(hi-lo)/speed*.05)
+                    fade = min(1,f/.09,(1-f)/.09)
+                    key(ob,"scale",t,shape*fade)
+            linear(ob, resets)
+            for prop in ("hide_render","hide_viewport"):
+                for f,v in [(-1,True),(0,False),(span,False),(span+1,True)]:
+                    key(ob,prop,f/span,v)
+    elif m == "EXPLOSION":
+        # Each shared material cools from luminous orange to dark ash.
+        for layer in range(3):
+            mat = main if layer==0 else paint("Hot cloud",hue,s.energy)
+            bs = mat.node_tree.nodes.get("Principled BSDF")
+            for t, col in [(.06,(1,.69,.18)),(.21,hue),
+                           (.38,(.85,.044,.003)),(.57,(.055,.042,.067))]:
+                for slot in ("Emission Color", "Base Color"):
+                    key(bs.inputs[slot],"default_value",t+layer*.055,(*col,1))
+            # Break up the luminous core with a local noise mask.
+            tree = mat.node_tree
+            noise = tree.nodes.new("ShaderNodeTexNoise")
+            noise.location = (-760, -260)
+            noise.inputs["Scale"].default_value = 3.8
+            noise.inputs["Detail"].default_value = 4
+            mask = tree.nodes.new("ShaderNodeMath")
+            mask.operation = 'POWER'
+            mask.location = (-520,-260)
+            mask.inputs[1].default_value = 2.2
+            tree.links.new(noise.outputs["Fac"],mask.inputs[0])
+            heat = tree.nodes.new("ShaderNodeMath")
+            heat.operation = 'MULTIPLY'
+            heat.location = (-310,-260)
+            tree.links.new(mask.outputs[0],heat.inputs[0])
+            for t, power in [(.06,7),(.21,3),(.38,1),(.57,0)]:
+                key(heat.inputs[1],"default_value",t+layer*.055,power*s.energy)
+            tree.links.new(heat.outputs[0],bs.inputs["Emission Strength"])
+            for j in range(8):
+                ob = dot("Fireball",mat,4)
+                ob.rotation_euler = (j*.82,layer*1.4,j*1.4)
+                a = tau*(j+rng.random()*.65)/8
+                direction = Vector((cos(a),rng.uniform(-.55,.55),sin(a)))*s.radius*(.48-.16*layer)
+                r = s.radius*rng.uniform(.19,.31)
+                for t, spread, rise, scale in [(0,0,0,0),(.14,.62,0,.84),
+                        (.32,1,.04,1),(.59,1.23,.18,.77),(.83,1.28,.34,.42),(1,1.33,.5,0)]:
+                    key(ob,"location",t,origin+direction*spread+Vector((0,0,rise*s.radius)))
+                    size(ob,t,r*scale)
+        ember = paint("Embers",(1,.42,.025),s.energy)
+        for j in range(s.count):
+            ob = dot("Ember",ember)
+            a = rng.random()*tau
+            d = Vector((cos(a),rng.uniform(-.55,.55),sin(a)))*s.radius*rng.uniform(.58,1.16)
+            r = s.width*rng.uniform(.5,1.5)
+            ob.rotation_euler = d.to_track_quat("Z","Y").to_euler()
+            for t in (0,.12,.32,.56,.8,1):
+                key(ob,"location",t,origin+d*(1-(1-t)**4)+Vector((0,0,-s.gravity*t*t)))
+                v = r*min(1,t*10)*(1-t*t)
+                key(ob,"scale",t,(v,v,v*(1+6*(1-t)**3)))
+    else:
+        accent = paint("Gate rim",tuple(.7+.3*x for x in hue),s.energy)
+        for j in range(7):
+            points = []
+            for i in range(161):
+                a = tau*i/160
+                r = s.radius*(1+.023*j+.035*sin(a*(3+j)+j))
+                points.append((r*cos(a),s.radius*.05*sin(4*a+j),r*sin(a)))
+            ring = strand("Gate rim",points,main if j else accent,s.width/(1+j*.43))
+            for t in (0,1):
+                key(ring,"rotation_euler",t,(0,tau*t*s.turns*(-1)**j*(1+j*.12),0))
+            linear(ring)
+            for t,v in [(0,0),(.27,1.06),(.38,1),(.83,1),(1,0)]:
+                size(ring,t,v)
+        for i in range(s.count):
+            ob = dot("Gate mote",accent if i%4==0 else main)
+            phase = rng.random()
+            a = rng.random()*tau
+            # Fade out before each mote starts a new spiral.
+            reset = 1-phase
+            times = {j/24 for j in range(25)}
+            times.update((max(0,reset-.04/span),reset))
+            for t in sorted(times):
+                f = (phase+t)%1
+                theta = a+t*tau*s.turns
+                open_factor = min(1,t/.28,(1-t)/.17)
+                r = s.radius*(.14+f)*open_factor
+                key(ob,"location",t,origin+Vector((r*cos(theta),-.55*r*sin(tau*f),r*sin(theta))))
+                size(ob,t,0 if abs(t-reset)<=.041/span else s.width*1.25*sin(f*tau*.5)*open_factor)
+    scene.frame_set(scene.frame_current,subframe=scene.frame_subframe)
+    return group
+
+
+
 class BMF_Settings(bpy.types.PropertyGroup):
-    effect: EnumProperty(name="Effect", items=[(m,LABELS.get(m,m.title()),m.title()) for m in MODES+PHYSICS+FX+FINISH+VOLUMES])
+    effect: EnumProperty(name="Effect", items=[(m,LABELS.get(m,m.title()),m.title()) for m in MODES+PHYSICS+FX+FINISH+VOLUMES+ELEMENTS])
+    forks: IntProperty(name="Branches",default=9,min=0,max=48)
+    jagged: FloatProperty(name="Jaggedness",default=.22,min=.01,max=.5)
+    fall: FloatProperty(name="Fall cycles",default=1.5,min=.1,max=8)
+    streak: FloatProperty(name="Drop half length",default=.16,min=.001)
+    sway: FloatProperty(name="Sway",default=.22,min=0,max=5)
     height: FloatProperty(name="Height", default=3.5, min=.05, max=100)
     plume_width: FloatProperty(name="Diameter", default=2.8, min=.05, max=100)
     rise: FloatProperty(name="Rise in heights", default=1.5, min=.01, max=50)
@@ -734,6 +972,8 @@ def position(m, t, p, offset, direction, i, n, s):
 
 def build(scene, sources, s):
     m=s.effect
+    if m in ELEMENTS:
+        return elements(scene,s)
     if m in VOLUMES:
         return plume(scene,s)
     sources=sorted(sources,key=lambda o:o.name)
@@ -833,7 +1073,7 @@ class BMF_OT_build(bpy.types.Operator):
     bl_options={'REGISTER','UNDO'}
     @classmethod
     def poll(cls,c):
-        return c.mode=='OBJECT' and (bool(c.selected_objects) or c.scene.bmf.effect in {'SPARKS','SHOCKWAVE','BLOOM','FLARE','GRADE','FIRE','SMOKE'})
+        return c.mode=='OBJECT' and (bool(c.selected_objects) or c.scene.bmf.effect in ELEMENTS or c.scene.bmf.effect in {'SPARKS','SHOCKWAVE','BLOOM','FLARE','GRADE','FIRE','SMOKE'})
     def execute(self,c):
         try:
             s=c.scene.bmf
@@ -841,7 +1081,7 @@ class BMF_OT_build(bpy.types.Operator):
         except ValueError as e:
             self.report({'ERROR'},str(e))
             return {'CANCELLED'}
-        if s.effect in FX+FINISH+VOLUMES:
+        if s.effect in FX+FINISH+VOLUMES+ELEMENTS:
             self.report({'INFO'},group.name+" created")
             return {'FINISHED'}
         if s.effect in PHYSICS:
@@ -852,6 +1092,16 @@ class BMF_OT_build(bpy.types.Operator):
         return {'FINISHED'}
 
 PRESETS={
+    "Forked bolt":dict(effect="LIGHTNING",height=5,width=.031,duration=28,energy=8,tint=(.15,.45,1)),
+    "Fireball":dict(effect="EXPLOSION",count=80,radius=3,width=.042,duration=48,
+                    energy=3.8,gravity=1.6,tint=(1,.16,.007)),
+    "Downpour":dict(effect="RAIN",count=260,height=5,radius=3.25,width=.012,streak=.135,
+                    duration=60,drift=1.35,fall=3,energy=.95,tint=(.27,.61,1)),
+    "Snowfall":dict(effect="SNOW",count=215,height=5,radius=3.2,width=.044,duration=96,
+                    sway=.29,drift=.38,fall=.72,energy=1.1,tint=(.76,.91,1)),
+    "Arcane gate":dict(effect="PORTAL",count=110,radius=2,width=.038,turns=1.2,duration=72,
+                       energy=3.6,tint=(.27,.045,1)),
+
     "Campfire":dict(effect="FIRE",duration=72,energy=9,density=.35,tint=(1,.14,.006),rise=2.8),
     "Torch":dict(effect="FIRE",duration=72,energy=17,density=.5,tint=(1,.33,.025),
                  height=3,plume_width=1.55,rise=3.6,seed=76,drift=.04,turbulence=.75),
@@ -917,6 +1167,17 @@ class BMF_PT_panel(bpy.types.Panel):
         m=s.effect
         l.menu("BMF_MT_presets",icon="PRESET")
         l.prop(s,"effect")
+        if m in ELEMENTS:
+            controls = {"LIGHTNING": ("height","jagged","forks"),
+                        "EXPLOSION": ("radius","count","gravity"),
+                        "RAIN": ("height","radius","count","fall","drift","streak"),
+                        "SNOW": ("height","radius","count","fall","drift","sway"),
+                        "PORTAL": ("radius","count","turns")}
+            l.label(text="Origin at 3D cursor")
+            for prop in ("start","duration",*controls[m],"width","seed","tint","energy"):
+                l.prop(s,prop)
+            l.operator("bmf.build",text="Create "+LABELS.get(m,m.title()))
+            return
         if m in VOLUMES:
             l.label(text="3D cursor base. Use Rendered view.")
             for prop in ("start","duration","height","plume_width","rise","drift",
