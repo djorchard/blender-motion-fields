@@ -1,8 +1,10 @@
 # Blender Motion Fields
 
-Create motion graphics and bake physics in Blender 5.2. Choose from 21 effects and 12 presets in the 3D Viewport sidebar. The generated scenes play without the add-on.
+Create motion graphics and bake physics in Blender 5.2. Choose from 26 effects and 19 presets in the 3D Viewport sidebar. The generated scenes play without the add-on.
 
 ![Rigid cube, soft ball and fractured solid dropping onto a plane](physics.gif)
+
+![Animated title, lens flare, light sweep and turbulent mesh](finish.gif)
 
 ## Install
 
@@ -16,7 +18,7 @@ In a new scene move the 3D cursor above the cube. Pick Load Preset > Gold sparks
 
 For the demo above, try Jelly drop on a subdivision 2 icosphere or Break apart on a cube. Click Bake Physics and hide the original object in the viewport and render. The simulation floor is invisible. Add a plane at Z 0 to catch shadows.
 
-Presets load controls, clear previous options and use the current frame as the start. They leave existing results alone. Each build creates a collection except Bloom, which creates a scene compositor. Undo a build before tuning it, or keep the collection for layering. Extend the timeline to include the start, duration, stagger per extra object and trail length.
+Presets load controls, clear previous options and use the current frame as the start. They leave existing results alone. Each build creates a collection except the three compositor effects, which share a Motion Fields node tree. Undo a build before tuning it, or keep the collection for layering. Extend the timeline to include the start, duration, stagger per extra object and trail length.
 
 ## Effect guide
 
@@ -26,7 +28,12 @@ Presets load controls, clear previous options and use the current frame as the s
 | Shockwave | Expanding XY rings from the cursor. Set stagger above zero for distinct waves. |
 | Neon | Draw a luminous copy of a selected curve along its path. |
 | Wiggle | Add seeded oscillation to copies of standalone objects. |
-| Bloom | Add highlight glow to a fresh compositor. Existing graphs are preserved. |
+| Bloom | Diffuse bright highlights in the compositor. |
+| Optical Flare | Generate lens ghosts and angled streaks from bright pixels. Use an emissive object above the threshold. |
+| Light Sweep | Add a moving emission band to material copies. Angle follows the local generated XY plane. |
+| Animated Distortion | Displace a dense mesh with travelling noise. It returns to its original shape at the end. |
+| Cinematic Grade | Mix a split-tone look and saturation adjustment. Choose Teal and amber, Warm sunset or Moonlight. |
+| Typewriter | Reveal editable text in timed steps. Set Stagger to offset multiple titles. |
 | Burst, Gather | Scatter copies outward or pull them back to their source positions. |
 | Attract, Repel, Vortex | Move sources inside the radius around the cursor. Falloff is quadratic. |
 | Ring, Grid, Helix | Arrange copies around the cursor. Approach turns bend the incoming paths. |
@@ -35,6 +42,13 @@ Presets load controls, clear previous options and use the current frame as the s
 | Collision | Bake rigid convex hulls with mass, restitution, friction and an optional static mesh. |
 | Soft Body | Bake spring deformation against the floor or a static mesh as absolute shape keys. |
 | Shatter | Cut closed convex solids into sealed pieces and simulate the pieces together. |
+
+### Finish a shot
+
+1. Select a static text object. Load Type on and build. Hide the source for both viewport and render. The first letter appears after the start frame. For a steady left edge use left alignment. The effect uses timed copies of text prefixes, up to 256 input characters total.
+2. Select a different mesh or title for Pearl sweep. Use a subdivided mesh for Heat ripple. Hide the originals. These effects expect static sources.
+3. Add Blue anamorphic, Soft bloom and a grade in that order for the demo look. These affect the entire image. Inspect a final render in Cycles, since solid view skips materials and compositing.
+4. Each compositor stage can be added once. Edit the resulting nodes to tune the effect. Motion Fields preserves unrelated or shared graphs and appends only to its own 1.3 stack. A standalone Bloom graph from 1.2 stays untouched.
 
 ### Practical limits
 
@@ -63,6 +77,8 @@ blender -b --factory-startup --python-exit-code 1 -P demo.py -- spiral-demo
 blender -b --factory-startup --python-exit-code 1 -P test_physics.py -- physics-demo
 blender -b --factory-startup --python-exit-code 1 -P test_fields.py
 blender -b --factory-startup --python-exit-code 1 -P test_fx.py
+blender -b --factory-startup --python-exit-code 1 -P test_finish.py -- finish-demo
+blender -b --factory-startup finish-demo/Finish.blend -a
 ~~~
 
 Tested in Blender 5.2 LTS background mode on Windows. Interactive sidebar layout and other platforms have not been tested. [Effect research and future directions](EFFECTS.md).

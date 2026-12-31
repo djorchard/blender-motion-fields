@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Native Blender motion graphics. All distances are in world units."""
 bl_info = dict(name="Blender Motion Fields", author="Motion Fields contributors",
-               version=(1, 2, 0), blender=(5, 2, 0), category="Animation",
+               version=(1, 3, 0), blender=(5, 2, 0), category="Animation",
                location="3D Viewport > Sidebar > Motion Fields")
 import bpy
 from bpy.props import EnumProperty, FloatProperty, IntProperty, PointerProperty
@@ -220,30 +220,211 @@ def physics_build(scene,sources,s):
     scene.frame_set(scene.frame_current,subframe=scene.frame_subframe)
     return out
 
+FINISH = ("FLARE", "SWEEP", "DISTORT", "GRADE", "TYPEWRITER")
+POST = {"BLOOM", "FLARE", "GRADE"}
+LABELS = {"FLARE": "Optical Flare", "SWEEP": "Light Sweep",
+          "DISTORT": "Animated Distortion", "GRADE": "Cinematic Grade",
+          "TYPEWRITER": "Typewriter"}
+LOOKS = {
+    "TEAL": ((.965, 1.01, 1.025), (1.08, 1.015, .92)),
+    "SUNSET": ((1.015, .98, .965), (1.12, 1.015, .87)),
+    "MOON": ((.965, .98, 1.02), (.91, 1.01, 1.13)),
+}
+
+
+def finish_frame(scene, s):
+    """Append a stage only to a private Motion Fields compositor."""
+    tree = scene.compositing_node_group
+    fresh = tree is None
+    if fresh:
+        tree = bpy.data.node_groups.new("MF Finish", "CompositorNodeTree")
+        tree.interface.new_socket(name="Image", in_out='OUTPUT', socket_type='NodeSocketColor')
+        src = tree.nodes.new("CompositorNodeRLayers")
+        src.scene = scene
+        out = tree.nodes.new("NodeGroupOutput")
+        out.location.x = 350
+        tree.links.new(src.outputs[0], out.inputs[0])
+        tree["bmf_stack"] = 1
+    elif tree.get("bmf_stack") != 1 or tree.users > 1:
+        raise ValueError("Existing or shared compositor preserved. Use an empty compositor.")
+    if any(n.get("bmf_stage") == s.effect for n in tree.nodes):
+        raise ValueError("Stage already present. Edit its nodes or undo the last build.")
+    out = next((n for n in tree.nodes if n.type == 'GROUP_OUTPUT' and n.is_active_output), None)
+    if not out or not out.inputs.get("Image") or not out.inputs["Image"].is_linked:
+        raise ValueError("Restore the connected Image output first")
+    image = out.inputs["Image"].links[0].from_socket
+    added = []
+
+    def stage(kind, title, **values):
+        nonlocal image
+        node = tree.nodes.new("CompositorNode" + kind)
+        added.append(node)
+        node["bmf_stage"] = s.effect
+        node.label = "MF " + title
+        node.location = (out.location.x + (len(added)-1)*340, out.location.y)
+        for key, value in values.items():
+            node.inputs[key].default_value = value
+        tree.links.new(image, node.inputs["Image"])
+        image = node.outputs[0]
+        return node
+
+    try:
+        if s.effect == "GRADE":
+            lift, gain = LOOKS[s.look]
+            balance = stage("ColorBalance", "Split tones", Factor=s.mix)
+            for socket in balance.inputs:
+                if socket.identifier in {"Color Lift", "Color Gain"}:
+                    rgb = lift if socket.identifier == "Color Lift" else gain
+                    socket.default_value = (*rgb, 1)
+            stage("HueSat", "Saturation", Saturation=s.saturation, Factor=s.mix)
+        else:
+            opts = dict(Threshold=s.threshold, Strength=s.strength)
+            if s.effect == "BLOOM":
+                stage("Glare", "Bloom", Type="Bloom", Size=s.glow_size, **opts)
+            else:
+                stage("Glare", "Lens ghosts", Type="Ghosts", **opts)
+                stage("Glare", "Anamorphic streaks", Type="Streaks", Streaks=2,
+                      Tint=(*s.tint, 1), Fade=.93, **{"Streaks Angle": s.angle}, **opts)
+        tree.links.new(image, out.inputs["Image"])
+    except Exception:
+        for node in added:
+            tree.nodes.remove(node)
+        if fresh:
+            bpy.data.node_groups.remove(tree)
+        raise
+    out.location.x += 340*len(added)
+    if fresh:
+        scene.compositing_node_group = tree
+    scene.render.use_compositing = True
+    return tree
+
+
+def sweep_material(original, s, start):
+    mat = original.copy() if original else bpy.data.materials.new("Surface")
+    mat.name = "MF Sweep " + mat.name
+    tree = mat.node_tree
+    out = tree.get_output_node('ALL')
+    if not out:
+        out = tree.nodes.new("ShaderNodeOutputMaterial")
+    surface = out.inputs["Surface"]
+
+    def node(kind, x, y=0):
+        n = tree.nodes.new("ShaderNode" + kind)
+        n.location = (out.location.x+x, out.location.y+y-500)
+        return n
+
+    uv = node("TexCoord", -1500)
+    dot = node("VectorMath", -1280)
+    dot.operation = 'DOT_PRODUCT'
+    dot.inputs[1].default_value = (cos(s.angle), sin(s.angle), 0)
+    tree.links.new(uv.outputs["Generated"], dot.inputs[0])
+    diff = node("Math", -1080)
+    diff.operation = 'SUBTRACT'
+    tree.links.new(dot.outputs["Value"], diff.inputs[0])
+    center = diff.inputs[1]
+    bounds = (0, cos(s.angle), sin(s.angle), cos(s.angle)+sin(s.angle))
+    for f, x in [(start, min(bounds)-s.width), (start+s.duration, max(bounds)+s.width)]:
+        center.default_value = x
+        center.keyframe_insert("default_value", frame=f)
+    absolute = node("Math", -880)
+    absolute.operation = 'ABSOLUTE'
+    tree.links.new(diff.outputs[0], absolute.inputs[0])
+    band = node("MapRange", -680)
+    band.interpolation_type = 'SMOOTHSTEP'
+    band.inputs["From Max"].default_value = s.width
+    band.inputs["To Min"].default_value = s.energy
+    band.inputs["To Max"].default_value = 0
+    tree.links.new(absolute.outputs[0], band.inputs[0])
+    light = node("Emission", -460)
+    light.inputs["Color"].default_value = (*s.tint, 1)
+    tree.links.new(band.outputs[0], light.inputs["Strength"])
+    add = node("AddShader", -240)
+    if surface.is_linked:
+        tree.links.new(surface.links[0].from_socket, add.inputs[0])
+    tree.links.new(light.outputs[0], add.inputs[1])
+    tree.links.new(add.outputs[0], surface)
+    return mat
+
+
+def finish_objects(scene, sources, s):
+    accepted = {"TYPEWRITER": {'FONT'}, "SWEEP": {'FONT','CURVE','MESH'},
+                "DISTORT": {'MESH'}}[s.effect]
+    if not sources or any(o.type not in accepted for o in sources):
+        raise ValueError("Select " + " or ".join(sorted(accepted)) + " objects")
+    if any(o.animation_data or o.data.animation_data for o in sources):
+        raise ValueError("Use static sources without animation data")
+    if s.effect == "SWEEP" and any(
+        slot.material and slot.material.node_tree and slot.material.node_tree.animation_data
+        for o in sources for slot in o.material_slots
+    ):
+        raise ValueError("Use static materials without animated nodes")
+    if s.effect == "TYPEWRITER":
+        if any(not o.data.body.strip() for o in sources) or sum(len(o.data.body) for o in sources)>256:
+            raise ValueError("Use nonempty titles up to 256 characters total")
+    group = bpy.data.collections.new("MF " + LABELS[s.effect])
+    scene.collection.children.link(group)
+
+    def duplicate(src):
+        ob = src.copy()
+        ob.data = src.data.copy()
+        group.objects.link(ob)
+        ob.select_set(False)
+        return ob
+
+    for i, src in enumerate(sources):
+        start = s.start+i*s.stagger
+        if s.effect == "TYPEWRITER":
+            text = src.data.body
+            # One visible prefix per frame at most, with the last held indefinitely.
+            steps = min(len(text), s.duration)
+            for j in range(1, steps+1):
+                ob = duplicate(src)
+                ob.data.body = text[:ceil(j*len(text)/steps)]
+                on = start+round(j*s.duration/steps)
+                times = [(on-1, True), (on, False)]
+                if j < steps:
+                    times.append((start+round((j+1)*s.duration/steps), True))
+                for frame, hidden in times:
+                    for prop in ("hide_render", "hide_viewport"):
+                        setattr(ob, prop, hidden)
+                        ob.keyframe_insert(prop, frame=frame)
+        elif s.effect == "SWEEP":
+            ob = duplicate(src)
+            if not ob.material_slots:
+                ob.data.materials.append(sweep_material(None, s, start))
+            else:
+                for slot in ob.material_slots:
+                    slot.material = sweep_material(slot.material, s, start)
+        else:
+            ob = duplicate(src)
+            tex = bpy.data.textures.new("MF Turbulence", type='CLOUDS')
+            tex.noise_scale = s.noise_size
+            tex.noise_depth = 2
+            ctrl = bpy.data.objects.new("MF Noise position", None)
+            ctrl.empty_display_size = .2
+            group.objects.link(ctrl)
+            mod = ob.modifiers.new("MF Distortion", 'DISPLACE')
+            mod.texture = tex
+            mod.texture_coords = 'OBJECT'
+            mod.texture_coords_object = ctrl
+            for t, amount in [(0, 0), (.5, s.strength), (1, 0)]:
+                mod.strength = amount
+                mod.keyframe_insert("strength", frame=start+t*s.duration)
+            for t in (0, 1):
+                ctrl.location.x = t*s.travel
+                ctrl.keyframe_insert("location", frame=start+t*s.duration)
+    scene.frame_set(scene.frame_current, subframe=scene.frame_subframe)
+    return group
+
+
 FX=("SPARKS","SHOCKWAVE","NEON","WIGGLE","BLOOM")
 def fx_build(scene,sources,s):
     import bmesh
     m=s.effect
-    if m=="BLOOM":
-        if scene.compositing_node_group:
-            raise ValueError("Existing compositor preserved. Add Glare manually or use a fresh scene")
-        tree=bpy.data.node_groups.new("MF Bloom","CompositorNodeTree")
-        tree.interface.new_socket(name="Image",in_out='OUTPUT',socket_type='NodeSocketColor')
-        src=tree.nodes.new("CompositorNodeRLayers")
-        src.scene=scene
-        glare=tree.nodes.new("CompositorNodeGlare")
-        glare.inputs["Type"].default_value="Bloom"
-        glare.inputs["Strength"].default_value=s.strength
-        glare.inputs["Threshold"].default_value=s.threshold
-        glare.inputs["Size"].default_value=s.glow_size
-        out=tree.nodes.new("NodeGroupOutput")
-        src.location.x=-350
-        out.location.x=350
-        tree.links.new(src.outputs[0],glare.inputs[0])
-        tree.links.new(glare.outputs[0],out.inputs[0])
-        scene.compositing_node_group=tree
-        scene.render.use_compositing=True
-        return tree
+    if m in POST:
+        return finish_frame(scene, s)
+    if m in FINISH:
+        return finish_objects(scene, sources, s)
     if m=="NEON" and (not sources or any(o.type!='CURVE' for o in sources)):
         raise ValueError("Select curve paths for Neon")
     if m=="WIGGLE" and (not sources or any(o.parent or o.constraints or o.type not in {'MESH','FONT','CURVE'} for o in sources)):
@@ -259,7 +440,6 @@ def fx_build(scene,sources,s):
         obj.keyframe_insert(prop,frame=f)
     if m!="WIGGLE":
         mat=bpy.data.materials.new("MF Light")
-        mat.use_nodes=True
         tree=mat.node_tree
         light=tree.nodes.new("ShaderNodeEmission")
         light.inputs[0].default_value=(*s.tint,1)
@@ -339,7 +519,13 @@ def fx_build(scene,sources,s):
 
 
 class BMF_Settings(bpy.types.PropertyGroup):
-    effect: EnumProperty(name="Effect", items=[(m,m.title(),m.title()) for m in MODES+PHYSICS+FX])
+    effect: EnumProperty(name="Effect", items=[(m,LABELS.get(m,m.title()),m.title()) for m in MODES+PHYSICS+FX+FINISH])
+    look: EnumProperty(name="Look", items=[("TEAL","Teal and amber",""),("SUNSET","Sunset",""),("MOON","Moonlight","")])
+    mix: FloatProperty(name="Mix",default=.75,min=0,max=1)
+    saturation: FloatProperty(name="Saturation",default=1.08,min=0,max=2)
+    angle: FloatProperty(name="Angle",subtype='ANGLE',default=0)
+    noise_size: FloatProperty(name="Noise size",default=.45,min=.001)
+    travel: FloatProperty(name="Travel",default=1.5)
     tint: bpy.props.FloatVectorProperty(name="Tint",subtype='COLOR',default=(1,.48,.06),min=0,max=1)
     energy: FloatProperty(name="Emission",default=4,min=0,max=100)
     glow_size: FloatProperty(name="Bloom size",default=.5,min=0,max=1)
@@ -415,7 +601,7 @@ def position(m, t, p, offset, direction, i, n, s):
 def build(scene, sources, s):
     m=s.effect
     sources=sorted(sources,key=lambda o:o.name)
-    if m in FX:
+    if m in FX+FINISH:
         return fx_build(scene,sources,s)
     if m in PHYSICS:
         return physics_build(scene,sources,s)
@@ -511,7 +697,7 @@ class BMF_OT_build(bpy.types.Operator):
     bl_options={'REGISTER','UNDO'}
     @classmethod
     def poll(cls,c):
-        return c.mode=='OBJECT' and (bool(c.selected_objects) or c.scene.bmf.effect in {'SPARKS','SHOCKWAVE','BLOOM'})
+        return c.mode=='OBJECT' and (bool(c.selected_objects) or c.scene.bmf.effect in {'SPARKS','SHOCKWAVE','BLOOM','FLARE','GRADE'})
     def execute(self,c):
         try:
             s=c.scene.bmf
@@ -519,7 +705,7 @@ class BMF_OT_build(bpy.types.Operator):
         except ValueError as e:
             self.report({'ERROR'},str(e))
             return {'CANCELLED'}
-        if s.effect in FX:
+        if s.effect in FX+FINISH:
             self.report({'INFO'},group.name+" created")
             return {'FINISHED'}
         if s.effect in PHYSICS:
@@ -530,6 +716,13 @@ class BMF_OT_build(bpy.types.Operator):
         return {'FINISHED'}
 
 PRESETS={
+    "Blue anamorphic":dict(effect="FLARE",threshold=1.8,strength=.48,tint=(.24,.64,1)),
+    "Pearl sweep":dict(effect="SWEEP",angle=.35,width=.12,duration=30,energy=3,tint=(1,.86,.65)),
+    "Heat ripple":dict(effect="DISTORT",strength=.32,duration=40),
+    "Teal and amber":dict(effect="GRADE",look="TEAL"),
+    "Warm sunset":dict(effect="GRADE",look="SUNSET",mix=.68),
+    "Moonlight":dict(effect="GRADE",look="MOON",saturation=.78),
+    "Type on":dict(effect="TYPEWRITER",duration=24,stagger=12),
     "Gold sparks":dict(effect="SPARKS",count=55,radius=4.3,width=.041,duration=32,gravity=3),
     "Mint ripples":dict(effect="SHOCKWAVE",count=2,stagger=3,radius=3.4,duration=15,tint=(.15,1,.77)),
     "Neon ink":dict(effect="NEON",duration=36,width=.025,tint=(.08,.4,1),energy=6),
@@ -580,18 +773,24 @@ class BMF_PT_panel(bpy.types.Panel):
         m=s.effect
         l.menu("BMF_MT_presets",icon="PRESET")
         l.prop(s,"effect")
-        if m in FX:
-            controls={"BLOOM":("threshold","strength","glow_size"),"WIGGLE":("frequency","strength","seed"),
+        if m in FX+FINISH:
+            controls={"FLARE":("threshold","strength","angle","tint"),
+                      "GRADE":("look","mix","saturation"),"TYPEWRITER":(),
+                      "SWEEP":("angle","width","energy","tint"),
+                      "DISTORT":("noise_size","strength","travel"),
+                      "BLOOM":("threshold","strength","glow_size"),"WIGGLE":("frequency","strength","seed"),
                       "NEON":("tint","energy","width"),"SHOCKWAVE":("count","radius","width","energy","tint"),
                       "SPARKS":("count","seed","radius","gravity","width","energy","tint")}
             if m in {"SPARKS","SHOCKWAVE"}:
                 l.label(text="Origin at 3D cursor")
-            if m!="BLOOM":
+            if m not in POST:
                 for prop in ("start","duration","stagger"):
                     l.prop(s,prop)
             for prop in controls[m]:
                 l.prop(s,prop)
-            l.operator("bmf.build",text="Create "+m.title())
+            if m in FINISH and m not in POST:
+                l.label(text="Hide originals after building")
+            l.operator("bmf.build",text="Create "+LABELS.get(m,m.title()))
             return
         if m in PHYSICS:
             for prop in ("start","duration","lift","floor_z","obstacle"):
@@ -637,7 +836,3 @@ def unregister():
         bpy.utils.unregister_class(c)
 if __name__=="__main__":
     register()
-
-
-
-

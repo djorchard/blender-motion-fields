@@ -2,26 +2,30 @@
 
 The selection below groups useful animation jobs. It is a shortlist, not a market-share ranking. The Blender tools are independent implementations with narrower controls. No proprietary presets, code, art or file formats are included.
 
-| Job | After Effects reference | Blender Motion Fields 1.2 |
+| Job | After Effects reference | Blender Motion Fields 1.3 |
 | --- | --- | --- |
 | Burst of light particles | CC Particle World, Trapcode Particular | Sparks with a seeded spray and lifespan |
 | Concentric impact rings | Radio Waves | Shockwave and Mint ripples |
 | Luminous line reveal | Stroke, Saber | Neon on a Blender curve |
 | Highlight diffusion | Glow, Deep Glow | Bloom via compositor Glare |
 | Irregular movement | Wiggle expression | Wiggle with a smooth start and stop |
-| Quick starting points | Animation Composer, Motion | 12 editable presets |
+| Quick starting points | Animation Composer, Motion | 19 editable presets |
 | Fragmentation | Shatter | Seeded planar cuts with rigid proxies |
 | Curved motion trails | Echo, animated strokes | Beveled path trails for moving copies |
 | Repeating formations | CC RepeTile, Trapcode Form | Grid, Ring and Helix in 3D |
 | Shape changes | CC Bend It, Twirl | Local mesh Bend and Twist |
+| Highlight streaks | Optical Flares | Image-based lens ghosts and streaks |
+| Travelling highlights | CC Light Sweep | Material emission band |
+| Moving noise | Turbulent Displace | Mesh displacement driven by a moving texture |
+| Colour finishing | Lumetri Color | Three split-tone grades |
+| Title animation | Text animators | Typewriter text reveal and stagger |
 
 ## Candidates for later releases
 
 1. Easing curves and overshoot controls for timing edits, inspired by workflows such as Flow.
-2. Camera-aware flare, glint and travelling highlights for title reveals, related to Optical Flares and CC Light Sweep.
-3. Animated noise, turbulent displacement and dissolves for atmospheric transitions.
-4. Colour grading and directional blur presets for finishing shots.
-5. Text sequencing, per-letter reveals and automatic stagger for titles.
+2. Camera occlusion and glint controls.
+3. Noise dissolves and directional blur.
+4. Per-letter position and rotation controls.
 
 ## Research
 
